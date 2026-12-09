@@ -2,10 +2,12 @@
 //! its API:
 //!
 //! ```text
-//!  vsock:<port> ─┐
-//!  unix:<path>  ─┼─ transport ──► CommandBus ──► ControlCore ──► Host
-//!  listen:<path>─┤   (framing)     (mpsc +        (the only
-//!  in-process   ─┘                  oneshot)       host owner)
+//!  vsock:<port>       ─┐
+//!  unix:<path>        ─┤
+//!  listen:<path>      ─┼─ transport ──► CommandBus ──► ControlCore ──► Host
+//!  pipe:<name>        ─┤   (framing)     (mpsc +        (the only
+//!  listen-pipe:<name> ─┤                  oneshot)       host owner)
+//!  in-process         ─┘
 //! ```
 //!
 //! - [`envelope`]: `ControlRequest`/`ControlResponse`, wrapping wash-runtime's
