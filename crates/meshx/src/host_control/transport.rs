@@ -36,6 +36,8 @@ use super::link::ControllerLink;
 mod pipe;
 #[cfg(unix)]
 mod unix;
+#[cfg(all(target_os = "linux", feature = "vsock"))]
+mod vsock;
 
 /// When set, `vsock:<port>` dials the `{prefix}_{port}` Unix socket
 /// in place of AF_VSOCK.
@@ -192,14 +194,32 @@ fn dial_unix(_path: &Path) -> std::io::Result<ControlStream> {
     ))
 }
 
+/// Dial the hypervisor host on `port`, or the `{prefix}_{port}` Unix socket
+/// when [`VSOCK_PATH_ENV`] is set (which works wherever Unix sockets do).
 #[cfg(unix)]
 fn dial_vsock(port: u32) -> std::io::Result<ControlStream> {
-    unix::dial_vsock(port)
+    match std::env::var(VSOCK_PATH_ENV) {
+        Ok(prefix) if !prefix.is_empty() => unix::dial(Path::new(&format!("{prefix}_{port}"))),
+        _ => dial_af_vsock(port),
+    }
 }
 
 #[cfg(not(unix))]
 fn dial_vsock(_port: u32) -> std::io::Result<ControlStream> {
     Err(unsupported("vsock is only available on Linux"))
+}
+
+#[cfg(all(target_os = "linux", feature = "vsock"))]
+fn dial_af_vsock(port: u32) -> std::io::Result<ControlStream> {
+    vsock::dial(port)
+}
+
+#[cfg(all(unix, not(all(target_os = "linux", feature = "vsock"))))]
+fn dial_af_vsock(_port: u32) -> std::io::Result<ControlStream> {
+    Err(unsupported(&format!(
+        "AF_VSOCK needs Linux and a meshx built with the `vsock` feature; \
+         set {VSOCK_PATH_ENV} to dial a Unix socket path prefix instead"
+    )))
 }
 
 #[cfg(windows)]
