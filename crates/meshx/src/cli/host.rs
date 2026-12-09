@@ -6,8 +6,8 @@
 //! the `host_control` envelope, over vsock from inside a VM or over a Unix
 //! socket. The ingress routes by each workload's `wasi:http` `host` config, as
 //! `wash host` does, and none of `meshx dev`'s local conveniences (filesystem
-//! keyvalue and blobstore, loopback-trusted principal headers, the fiber dev
-//! plugins) are here.
+//! keyvalue and blobstore, loopback-trusted principal headers, the fiber authz
+//! plugin) are here.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;

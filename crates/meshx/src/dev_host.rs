@@ -1,5 +1,5 @@
 //! The wash-runtime host `meshx dev` runs: the dev plugin set (local
-//! keyvalue and blobstore, fiber authz and data) behind an HTTP ingress routed
+//! keyvalue and blobstore, fiber authz) behind an HTTP ingress routed
 //! by `Host` header, which trusts principal headers from loopback peers.
 //!
 //! Dev only. `meshx host` builds its own, smaller host (see `cli::host`);
@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, ensure};
 use fiber_authz_cedar::{AuthzEngine, PRINCIPAL_EMAIL_HEADER, PRINCIPAL_SUB_HEADER};
-use fiber_data::DatastorePlugin;
 use tracing::{debug, info};
 use wash_runtime::host::Host;
 use wash_runtime::host::http::{Ingress, IngressPeer, TlsConfig};
@@ -149,7 +148,6 @@ pub(crate) async fn start(options: HostOptions) -> anyhow::Result<RunningHost> {
 
     host_builder = host_builder.with_plugin(Arc::new(TracingLogger::default()))?;
     host_builder = host_builder.with_plugin(Arc::new(AuthzEngine::default()))?;
-    host_builder = host_builder.with_plugin(Arc::new(DatastorePlugin::default()))?;
     // Plain (unnamed) wasi:keyvalue and wasi:blobstore imports
     if let Some(path) = &options.keyvalue_path {
         tokio::fs::create_dir_all(path)

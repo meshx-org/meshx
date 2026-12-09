@@ -38,7 +38,6 @@ maintenance = {status = "actively-developed"}
 anyhow = {workspace = true}
 async-trait = {workspace = true}
 fiber-authz-cedar = {workspace = true}
-fiber-data = {workspace = true}
 clap = {workspace = true, features = ["derive", "env", "help", "color", "suggestions", "wrap_help", "cargo", "string"]}
 clap-markdown = {workspace = true}
 clap_complete = {workspace = true}
@@ -124,7 +123,6 @@ ctrlc = {version = "3.4", default-features = false}
 dialoguer = {version = "0.11", default-features = false, features = ["editor", "password", "zeroize", "fuzzy-select", "fuzzy-matcher"]}
 etcetera = {version = "0.10", default-features = false}
 fiber-authz-cedar = {git = "https://github.com/meshx-org/fiber.git", branch = "main"}
-fiber-data = {git = "https://github.com/meshx-org/fiber.git", branch = "main"}
 figment = {version = "0.10", default-features = false}
 flate2 = {version = "1.1", default-features = false}
 hyper = {version = "1", default-features = false}
