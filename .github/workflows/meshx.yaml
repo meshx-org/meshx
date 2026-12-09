@@ -74,6 +74,36 @@ jobs:
         run: |
           cargo test --workspace
 
+  # Build everything, tests included, with the oldest Rust meshx supports
+  # (`rust-version` in Cargo.toml), so code or a dependency that needs a newer
+  # compiler fails here rather than for users.
+  msrv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Read the minimum supported Rust
+        id: msrv
+        run: |
+          version=$(sed -nE 's/^package\.rust-version = "(.*)"$/\1/p' Cargo.toml)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Setup protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "29.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          rust-toolchain: ${{ steps.msrv.outputs.version }}
+      # `+version` overrides rust-toolchain.toml, which asks for stable.
+      - name: Check
+        run: cargo +${{ steps.msrv.outputs.version }} check --workspace --all-targets --locked
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -19,9 +19,9 @@ package.authors = ["The MeshX Team"]
 package.edition = "2024"
 package.license = "Apache-2.0"
 package.repository = "https://github.com/meshx-org/meshx"
-package.rust-version = "1.92.0"
+package.rust-version = "1.100.0"
 package.version = "0.1.0"
-resolver = "2"
+resolver = "3"
 
 [lib]
 name = "meshx"
