@@ -193,3 +193,9 @@ pkg-url = "{ repo }/releases/download/{name}-v{version}/meshx-{ target }{ binary
 codegen-units = 1
 lto = true
 opt-level = 3
+
+# Canary images: optimized, without the release profile's slow full LTO.
+[profile.canary]
+inherits = "release"
+codegen-units = 16
+lto = false
