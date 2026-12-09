@@ -3,8 +3,8 @@
 //!
 //! Built the way upstream `wash host` builds its host, minus the NATS
 //! control plane and NATS-backed plugins: the controller is anything speaking
-//! the `host_control` envelope, over vsock from inside a VM or over a Unix
-//! socket. The ingress routes by each workload's `wasi:http` `host` config, as
+//! the `host_control` envelope, over vsock from inside a VM, a Unix socket
+//! or a Windows named pipe. The ingress routes by each workload's `wasi:http` `host` config, as
 //! `wash host` does, and none of `meshx dev`'s local conveniences (filesystem
 //! keyvalue and blobstore, loopback-trusted principal headers, the fiber authz
 //! plugin) are here.
@@ -49,9 +49,10 @@ const BUS_CAPACITY: usize = 64;
 #[derive(Debug, Clone, Args)]
 pub struct HostCommand {
     /// Where to take commands from: `vsock:<port>` (dial the hypervisor host
-    /// from inside a VM), `unix:<path>` (dial a
-    /// controller's socket) or `listen:<path>` (serve controllers on a
-    /// socket, mode 0600).
+    /// from inside a VM, Linux), `unix:<path>` (dial a controller's socket)
+    /// or `listen:<path>` (serve controllers on a socket, mode 0600). On
+    /// Windows, `pipe:<name>` and `listen-pipe:<name>` do the same over a
+    /// named pipe.
     #[arg(long = "control", env = "MESHX_HOST_CONTROL")]
     pub control: ControlEndpoint,
 

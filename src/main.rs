@@ -104,7 +104,6 @@ enum MeshXCliCommand {
     Dev(meshx::cli::dev::DevCommand),
     /// Run a host that takes workloads from a controller over vsock or a Unix socket
     #[clap(name = "host")]
-    #[cfg(unix)]
     Host(meshx::cli::host::HostCommand),
     /// Deploy a manifest to MeshX Cloud
     #[clap(name = "deploy")]
@@ -150,7 +149,6 @@ impl CliCommand for MeshXCliCommand {
                 Ok(CommandOutput::ok("", None))
             }
             MeshXCliCommand::Dev(cmd) => cmd.handle(ctx).await,
-            #[cfg(unix)]
             MeshXCliCommand::Host(cmd) => cmd.handle(ctx).await,
             MeshXCliCommand::Deploy(cmd) => cmd.handle(ctx).await,
             MeshXCliCommand::Update(cmd) => cmd.handle(ctx).await,
@@ -169,7 +167,6 @@ impl CliCommand for MeshXCliCommand {
             MeshXCliCommand::Auth(cmd) => cmd.enable_pre_hook(),
             MeshXCliCommand::Completion(cmd) => cmd.enable_pre_hook(),
             MeshXCliCommand::Dev(cmd) => cmd.enable_pre_hook(),
-            #[cfg(unix)]
             MeshXCliCommand::Host(cmd) => cmd.enable_pre_hook(),
             MeshXCliCommand::Deploy(cmd) => cmd.enable_pre_hook(),
             MeshXCliCommand::Update(cmd) => cmd.enable_pre_hook(),
@@ -188,7 +185,6 @@ impl CliCommand for MeshXCliCommand {
             MeshXCliCommand::Auth(cmd) => cmd.enable_post_hook(),
             MeshXCliCommand::Completion(cmd) => cmd.enable_post_hook(),
             MeshXCliCommand::Dev(cmd) => cmd.enable_post_hook(),
-            #[cfg(unix)]
             MeshXCliCommand::Host(cmd) => cmd.enable_post_hook(),
             MeshXCliCommand::Deploy(cmd) => cmd.enable_post_hook(),
             MeshXCliCommand::Update(cmd) => cmd.enable_post_hook(),

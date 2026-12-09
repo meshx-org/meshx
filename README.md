@@ -99,7 +99,7 @@ Note: This quickstart requires the [Rust toolchain](https://www.rust-lang.org/to
 | `meshx deploy`     | Deploy a manifest to MeshX Cloud                            |
 | `meshx dev`        | Start a development server for a Wasm component             |
 | `meshx doctor`     | Check the health of your meshx installation and environment |
-| `meshx host`       | Run a host that takes workloads from a controller (Unix)    |
+| `meshx host`       | Run a host that takes workloads from a controller           |
 | `meshx inspect`    | Show a component's WIT imports and exports                  |
 | `meshx new`        | Create a new project from a template or git repository      |
 | `meshx oci`        | Push or pull Wasm components to or from an OCI registry     |
@@ -160,7 +160,7 @@ meshx completion powershell > $env:UserProfile\\Documents\\WindowsPowerShell\\Sc
 ## Running a host
 
 `meshx host` runs a host whose workloads are started and stopped by a
-controller over vsock or a Unix socket:
+controller over vsock, a Unix socket or a Windows named pipe:
 
 ```bash
 meshx host --control vsock:5000
