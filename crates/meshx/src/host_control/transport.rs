@@ -4,13 +4,16 @@
 //! - `vsock:<port>`: inside a VM, dial the hypervisor host (CID 2), where the
 //!   controller listens. With `MESHX_VSOCK_PATH` set, dial the
 //!   `{prefix}_{port}` Unix socket instead: Cloud Hypervisor's hybrid-vsock
-//!   naming, for running the same host outside a VM.
+//!   naming, for running the same host outside a VM. Linux only.
 //! - `unix:<path>`: dial a Unix socket a controller listens on.
 //! - `listen:<path>`: listen on a Unix socket (mode 0600) and serve every
 //!   controller that connects, for running a host locally.
+//! - `pipe:<name>` and `listen-pipe:<name>`: the same two over a Windows named
+//!   pipe. A bare name means `\\.\pipe\<name>`.
 //!
-//! Whichever it is, a transport only frames requests onto the
-//! [command bus](super::bus) and answers back; it never touches the host.
+//! Unix sockets are for Linux and macOS, named pipes for Windows. Whichever it
+//! is, a transport only frames requests onto the [command bus](super::bus) and
+//! answers back; it never touches the host.
 
 use std::fmt;
 use std::future::Future;
@@ -21,7 +24,6 @@ use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
@@ -30,13 +32,16 @@ use super::envelope::{ControlRequest, ControlResponse, control_request};
 use super::framing::{MsgReader, MsgWriter};
 use super::link::ControllerLink;
 
+#[cfg(windows)]
+mod pipe;
+#[cfg(unix)]
+mod unix;
+#[cfg(all(target_os = "linux", feature = "vsock"))]
+mod vsock;
+
 /// When set, `vsock:<port>` dials the `{prefix}_{port}` Unix socket
 /// in place of AF_VSOCK.
 pub const VSOCK_PATH_ENV: &str = "MESHX_VSOCK_PATH";
-
-/// The vsock CID of the hypervisor host, as seen from a guest.
-#[cfg(target_os = "linux")]
-const VSOCK_HOST_CID: u32 = 2;
 
 /// How often, and how far apart, a dialing host retries before giving up: the
 /// controller may still be coming up when the guest boots.
@@ -45,6 +50,13 @@ pub const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(500);
 
 /// How long a dialing host waits before dialing again after a disconnect.
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
+
+/// What a control connection runs over, whichever transport made it.
+pub trait ControlIo: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> ControlIo for T {}
+
+/// A connected control channel.
+pub type ControlStream = Box<dyn ControlIo>;
 
 /// A control channel endpoint, as given to `--control`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,20 +67,28 @@ pub enum ControlEndpoint {
     Unix(PathBuf),
     /// Listen on a Unix socket.
     Listen(PathBuf),
+    /// Dial a Windows named pipe, by its full path.
+    Pipe(String),
+    /// Serve controllers on a Windows named pipe, by its full path.
+    ListenPipe(String),
 }
+
+const SCHEMES: &str = "vsock:<port>, unix:<path>, listen:<path>, pipe:<name> or listen-pipe:<name>";
 
 impl FromStr for ControlEndpoint {
     type Err = anyhow::Error;
 
     fn from_str(s: &str) -> anyhow::Result<Self> {
         let Some((scheme, rest)) = s.split_once(':') else {
-            bail!("expected vsock:<port>, unix:<path> or listen:<path>, got '{s}'");
+            bail!("expected {SCHEMES}, got '{s}'");
         };
         if rest.is_empty() {
-            bail!(
-                "'{s}' is missing its {}",
-                if scheme == "vsock" { "port" } else { "path" }
-            );
+            let missing = match scheme {
+                "vsock" => "port",
+                "pipe" | "listen-pipe" => "name",
+                _ => "path",
+            };
+            bail!("'{s}' is missing its {missing}");
         }
         match scheme {
             "vsock" => Ok(Self::Vsock {
@@ -78,8 +98,19 @@ impl FromStr for ControlEndpoint {
             }),
             "unix" => Ok(Self::Unix(PathBuf::from(rest))),
             "listen" => Ok(Self::Listen(PathBuf::from(rest))),
-            other => bail!("unknown control scheme '{other}': use vsock, unix or listen"),
+            "pipe" => Ok(Self::Pipe(pipe_path(rest))),
+            "listen-pipe" => Ok(Self::ListenPipe(pipe_path(rest))),
+            other => bail!("unknown control scheme '{other}': expected {SCHEMES}"),
         }
+    }
+}
+
+/// `name` as a full pipe path: a bare name is put under `\\.\pipe\`.
+fn pipe_path(name: &str) -> String {
+    if name.starts_with(r"\\") {
+        name.to_string()
+    } else {
+        format!(r"\\.\pipe\{name}")
     }
 }
 
@@ -89,38 +120,42 @@ impl fmt::Display for ControlEndpoint {
             Self::Vsock { port } => write!(f, "vsock:{port}"),
             Self::Unix(path) => write!(f, "unix:{}", path.display()),
             Self::Listen(path) => write!(f, "listen:{}", path.display()),
+            Self::Pipe(name) => write!(f, "pipe:{name}"),
+            Self::ListenPipe(name) => write!(f, "listen-pipe:{name}"),
         }
     }
 }
 
 impl ControlEndpoint {
-    /// Dial once. `Listen` is not dialed; see [`ControlListener::bind`].
-    pub fn connect(&self) -> std::io::Result<UnixStream> {
-        let stream = match self {
-            Self::Vsock { port } => match std::env::var(VSOCK_PATH_ENV) {
-                Ok(prefix) if !prefix.is_empty() => {
-                    std::os::unix::net::UnixStream::connect(format!("{prefix}_{port}"))?
-                }
-                _ => connect_vsock(*port)?,
-            },
-            Self::Unix(path) => std::os::unix::net::UnixStream::connect(path)?,
-            Self::Listen(_) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "a listen endpoint is bound, not dialed",
-                ));
-            }
-        };
-        stream.set_nonblocking(true)?;
-        UnixStream::from_std(stream)
+    /// Whether this endpoint is served (bound) rather than dialed.
+    fn listens(&self) -> bool {
+        matches!(self, Self::Listen(_) | Self::ListenPipe(_))
     }
 
-    /// Dial, retrying while the controller comes up.
-    pub async fn connect_with_retry(&self) -> anyhow::Result<UnixStream> {
+    /// Dial once. Listening endpoints are not dialed; see
+    /// [`ControlListener::bind`].
+    pub fn connect(&self) -> std::io::Result<ControlStream> {
+        match self {
+            Self::Vsock { port } => dial_vsock(*port),
+            Self::Unix(path) => dial_unix(path),
+            Self::Pipe(name) => dial_pipe(name),
+            Self::Listen(_) | Self::ListenPipe(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a listening endpoint is bound, not dialed",
+            )),
+        }
+    }
+
+    /// Dial, retrying while the controller comes up. An endpoint this
+    /// platform cannot dial at all fails at once.
+    pub async fn connect_with_retry(&self) -> anyhow::Result<ControlStream> {
         let mut attempt = 1;
         loop {
             match self.connect() {
                 Ok(stream) => return Ok(stream),
+                Err(e) if is_final(&e) => {
+                    return Err(e).with_context(|| format!("cannot connect to {self}"));
+                }
                 Err(e) if attempt < CONNECT_RETRIES => {
                     debug!(endpoint = %self, attempt, "control connect failed: {e}");
                     attempt += 1;
@@ -136,77 +171,141 @@ impl ControlEndpoint {
     }
 }
 
-/// A bound `listen:` socket, removed again when dropped.
-pub struct ControlListener {
-    listener: UnixListener,
-    path: PathBuf,
+fn is_final(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::Unsupported | std::io::ErrorKind::InvalidInput
+    )
+}
+
+fn unsupported(what: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::Unsupported, what.to_string())
+}
+
+#[cfg(unix)]
+fn dial_unix(path: &Path) -> std::io::Result<ControlStream> {
+    unix::dial(path)
+}
+
+#[cfg(not(unix))]
+fn dial_unix(_path: &Path) -> std::io::Result<ControlStream> {
+    Err(unsupported(
+        "Unix sockets are not available on this platform; use pipe:<name>",
+    ))
+}
+
+/// Dial the hypervisor host on `port`, or the `{prefix}_{port}` Unix socket
+/// when [`VSOCK_PATH_ENV`] is set (which works wherever Unix sockets do).
+#[cfg(unix)]
+fn dial_vsock(port: u32) -> std::io::Result<ControlStream> {
+    match std::env::var(VSOCK_PATH_ENV) {
+        Ok(prefix) if !prefix.is_empty() => unix::dial(Path::new(&format!("{prefix}_{port}"))),
+        _ => dial_af_vsock(port),
+    }
+}
+
+#[cfg(not(unix))]
+fn dial_vsock(_port: u32) -> std::io::Result<ControlStream> {
+    Err(unsupported("vsock is only available on Linux"))
+}
+
+#[cfg(all(target_os = "linux", feature = "vsock"))]
+fn dial_af_vsock(port: u32) -> std::io::Result<ControlStream> {
+    vsock::dial(port)
+}
+
+#[cfg(all(unix, not(all(target_os = "linux", feature = "vsock"))))]
+fn dial_af_vsock(_port: u32) -> std::io::Result<ControlStream> {
+    Err(unsupported(&format!(
+        "AF_VSOCK needs Linux and a meshx built with the `vsock` feature; \
+         set {VSOCK_PATH_ENV} to dial a Unix socket path prefix instead"
+    )))
+}
+
+#[cfg(windows)]
+fn dial_pipe(name: &str) -> std::io::Result<ControlStream> {
+    pipe::dial(name)
+}
+
+#[cfg(not(windows))]
+fn dial_pipe(_name: &str) -> std::io::Result<ControlStream> {
+    Err(unsupported(
+        "named pipes are only available on Windows; use unix:<path>",
+    ))
+}
+
+/// A bound listening endpoint. A Unix socket is removed again when this is
+/// dropped; a named pipe goes away with its last handle.
+pub struct ControlListener(Listener);
+
+enum Listener {
+    #[cfg(unix)]
+    Unix(unix::Listener),
+    #[cfg(windows)]
+    Pipe(pipe::Listener),
 }
 
 impl ControlListener {
-    /// Bind `path` with mode 0600: whoever can connect can run code on this
-    /// host. A socket left behind by a host that is gone is replaced; one a
-    /// live host still serves is an error.
-    pub async fn bind(path: &Path) -> anyhow::Result<Self> {
-        if path.exists() {
-            if UnixStream::connect(path).await.is_ok() {
-                bail!("{} is already served by another host", path.display());
-            }
-            use std::os::unix::fs::FileTypeExt as _;
-            let file_type = std::fs::symlink_metadata(path)?.file_type();
-            if !file_type.is_socket() {
-                bail!("{} exists and is not a socket", path.display());
-            }
-            warn!(path = %path.display(), "replacing a stale control socket");
-            std::fs::remove_file(path)
-                .with_context(|| format!("failed to remove {}", path.display()))?;
+    /// Bind a `listen:` or `listen-pipe:` endpoint. One that another live host
+    /// already serves is an error.
+    pub async fn bind(endpoint: &ControlEndpoint) -> anyhow::Result<Self> {
+        match endpoint {
+            ControlEndpoint::Listen(path) => bind_unix(path).await,
+            ControlEndpoint::ListenPipe(name) => bind_pipe(name),
+            other => bail!("{other} is dialed, not listened on"),
         }
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create {}", parent.display()))?;
-        }
-        let listener = UnixListener::bind(path)
-            .with_context(|| format!("failed to listen on {}", path.display()))?;
-        let listener = Self {
-            listener,
-            path: path.to_path_buf(),
-        };
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .with_context(|| format!("failed to restrict {}", path.display()))?;
-        Ok(listener)
     }
 
-    pub async fn accept(&self) -> std::io::Result<UnixStream> {
-        self.listener.accept().await.map(|(stream, _)| stream)
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
+    pub async fn accept(&self) -> std::io::Result<ControlStream> {
+        match &self.0 {
+            #[cfg(unix)]
+            Listener::Unix(listener) => listener.accept().await,
+            #[cfg(windows)]
+            Listener::Pipe(listener) => listener.accept().await,
+        }
     }
 }
 
-impl Drop for ControlListener {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
+#[cfg(unix)]
+async fn bind_unix(path: &Path) -> anyhow::Result<ControlListener> {
+    Ok(ControlListener(Listener::Unix(
+        unix::Listener::bind(path).await?,
+    )))
 }
 
-/// Serve `endpoint` until `shutdown` resolves: bind and accept for `listen:`,
-/// dial (and dial again after every disconnect) otherwise. Fails only when the
-/// endpoint cannot be bound or reached at all.
+#[cfg(not(unix))]
+async fn bind_unix(path: &Path) -> anyhow::Result<ControlListener> {
+    bail!(
+        "listen:{} needs Unix sockets, which this platform lacks; use listen-pipe:<name>",
+        path.display()
+    )
+}
+
+#[cfg(windows)]
+fn bind_pipe(name: &str) -> anyhow::Result<ControlListener> {
+    Ok(ControlListener(Listener::Pipe(pipe::Listener::bind(name)?)))
+}
+
+#[cfg(not(windows))]
+fn bind_pipe(name: &str) -> anyhow::Result<ControlListener> {
+    bail!("listen-pipe:{name} needs Windows named pipes; use listen:<path>")
+}
+
+/// Serve `endpoint` until `shutdown` resolves: bind and accept for a listening
+/// endpoint, dial (and dial again after every disconnect) otherwise. Fails
+/// only when the endpoint cannot be bound or reached at all.
 pub async fn serve(
     endpoint: &ControlEndpoint,
     bus: CommandBus,
     link: ControllerLink,
     shutdown: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
-    match endpoint {
-        ControlEndpoint::Listen(path) => {
-            let listener = ControlListener::bind(path).await?;
-            info!(path = %listener.path().display(), "listening for controllers");
-            listen(&listener, bus, link, shutdown).await
-        }
-        _ => dial(endpoint, bus, link, shutdown).await,
+    if endpoint.listens() {
+        let listener = ControlListener::bind(endpoint).await?;
+        info!(%endpoint, "listening for controllers");
+        listen(&listener, bus, link, shutdown).await
+    } else {
+        dial(endpoint, bus, link, shutdown).await
     }
 }
 
@@ -341,50 +440,6 @@ where
     Ok(())
 }
 
-/// Dial AF_VSOCK on the hypervisor host. The fd is an ordinary stream
-/// socket, so it is handed out as a `UnixStream`.
-#[cfg(target_os = "linux")]
-fn connect_vsock(port: u32) -> std::io::Result<std::os::unix::net::UnixStream> {
-    use std::os::fd::{FromRawFd as _, OwnedFd};
-
-    // SAFETY: `socket` returns a new fd or -1; on success nothing else owns it,
-    // so `OwnedFd` takes sole ownership and closes it on every path below.
-    let fd = unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: see above.
-    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-
-    // SAFETY: an all-zero sockaddr_vm is a valid value of the struct.
-    let mut addr: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
-    addr.svm_family = libc::AF_VSOCK as libc::sa_family_t;
-    addr.svm_port = port;
-    addr.svm_cid = VSOCK_HOST_CID;
-
-    use std::os::fd::AsRawFd as _;
-    // SAFETY: the pointer and length describe `addr`, which outlives the call.
-    let ret = unsafe {
-        libc::connect(
-            fd.as_raw_fd(),
-            std::ptr::from_ref(&addr).cast::<libc::sockaddr>(),
-            std::mem::size_of::<libc::sockaddr_vm>() as libc::socklen_t,
-        )
-    };
-    if ret < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(std::os::unix::net::UnixStream::from(fd))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn connect_vsock(_port: u32) -> std::io::Result<std::os::unix::net::UnixStream> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        format!("AF_VSOCK is Linux-only; set {VSOCK_PATH_ENV} to a Unix socket path prefix"),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,6 +451,8 @@ mod tests {
             "vsock:5000",
             "unix:/run/controller.sock",
             "listen:/tmp/x/host.sock",
+            r"pipe:\\.\pipe\controller",
+            r"listen-pipe:\\.\pipe\meshx-host",
         ] {
             assert_eq!(s.parse::<ControlEndpoint>().unwrap().to_string(), s);
         }
@@ -403,26 +460,45 @@ mod tests {
             "vsock:5000".parse::<ControlEndpoint>().unwrap(),
             ControlEndpoint::Vsock { port: 5000 }
         );
+        // A bare pipe name lives under \\.\pipe\.
+        assert_eq!(
+            "listen-pipe:meshx-host".parse::<ControlEndpoint>().unwrap(),
+            ControlEndpoint::ListenPipe(r"\\.\pipe\meshx-host".into())
+        );
     }
 
     #[test]
     fn bad_endpoints_are_rejected() {
-        for s in ["5000", "vsock:", "vsock:x", "tcp:1.2.3.4:5", "unix:"] {
+        for s in [
+            "5000",
+            "vsock:",
+            "vsock:x",
+            "tcp:1.2.3.4:5",
+            "unix:",
+            "pipe:",
+        ] {
             assert!(s.parse::<ControlEndpoint>().is_err(), "{s}");
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn listen_socket_is_private_replaces_stale_and_is_removed() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub/host.sock");
 
-        let listener = ControlListener::bind(&path).await.unwrap();
+        let listener = ControlListener::bind(&ControlEndpoint::Listen(path.clone()))
+            .await
+            .unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         // A live socket is not taken over.
-        assert!(ControlListener::bind(&path).await.is_err());
+        assert!(
+            ControlListener::bind(&ControlEndpoint::Listen(path.clone()))
+                .await
+                .is_err()
+        );
         // Dropping it removes the socket file.
         drop(listener);
         assert!(!path.exists());
@@ -430,26 +506,35 @@ mod tests {
         // listener closes.
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
         assert!(path.exists());
-        let again = ControlListener::bind(&path).await.unwrap();
+        let again = ControlListener::bind(&ControlEndpoint::Listen(path.clone()))
+            .await
+            .unwrap();
         drop(again);
         assert!(!path.exists());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn listen_refuses_a_path_that_is_not_a_socket() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("file");
         std::fs::write(&path, "x").unwrap();
-        assert!(ControlListener::bind(&path).await.is_err());
+        assert!(
+            ControlListener::bind(&ControlEndpoint::Listen(path.clone()))
+                .await
+                .is_err()
+        );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn vsock_dials_the_hybrid_unix_socket_when_asked() {
         // Isolated from the rest of the suite's env by using a unique prefix
         // only this test reads.
         let dir = tempfile::tempdir().unwrap();
         let prefix = dir.path().join("vm");
-        let listener = UnixListener::bind(format!("{}_5000", prefix.display())).unwrap();
+        let listener =
+            tokio::net::UnixListener::bind(format!("{}_5000", prefix.display())).unwrap();
         // SAFETY: no other test reads or writes MESHX_VSOCK_PATH.
         unsafe { std::env::set_var(VSOCK_PATH_ENV, &prefix) };
         let dialed = ControlEndpoint::Vsock { port: 5000 }.connect();
@@ -463,6 +548,7 @@ mod tests {
     use crate::dev_utils::fake_host::FakeHost;
     use wash_runtime::washlet::types::v2;
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_listening_host_serves_several_controllers_through_one_bus() {
         let dir = tempfile::tempdir().unwrap();
@@ -516,11 +602,12 @@ mod tests {
         assert!(!path.exists(), "the socket is removed on shutdown");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_dialing_host_reconnects_after_its_controller_goes_away() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("controller.sock");
-        let controller = UnixListener::bind(&path).unwrap();
+        let controller = tokio::net::UnixListener::bind(&path).unwrap();
         let host = FakeHost::default();
         let core = core(&host);
         let (bus, commands) = bus::channel(8);
@@ -605,7 +692,7 @@ mod tests {
             }
         };
 
-        let (host_side, controller_side) = UnixStream::pair().unwrap();
+        let (host_side, controller_side) = tokio::io::duplex(64 * 1024);
         let controller = async move {
             let (reader, writer) = tokio::io::split(controller_side);
             let mut reader: MsgReader<_, ControlResponse> = MsgReader::new(reader);
@@ -648,5 +735,129 @@ mod tests {
             drop(bus);
         };
         let ((), (), ()) = tokio::join!(serving, core, controller);
+    }
+
+    /// A pipe name no other test, or test run, uses.
+    #[cfg(windows)]
+    fn unique_pipe(test: &str) -> String {
+        format!(r"\\.\pipe\meshx-test-{test}-{}", std::process::id())
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_served_pipe_is_not_taken_over_by_a_second_host() {
+        let endpoint = ControlEndpoint::ListenPipe(unique_pipe("takeover"));
+        let listener = ControlListener::bind(&endpoint).await.unwrap();
+        let err = ControlListener::bind(&endpoint).await.err().unwrap();
+        assert!(err.to_string().contains("already served"), "{err:#}");
+        drop(listener);
+        // Once the first host is gone, the name is free again.
+        ControlListener::bind(&endpoint).await.unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_listening_pipe_serves_several_controllers_through_one_bus() {
+        let name = unique_pipe("listen");
+        let host = FakeHost::default();
+        let core = core(&host);
+        let (bus, commands) = bus::channel(8);
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let endpoint = ControlEndpoint::ListenPipe(name.clone());
+
+        let controllers = async {
+            let mut connections = Vec::new();
+            for id in ["one", "two"] {
+                // The pipe exists once `serve` has bound it.
+                let stream = ControlEndpoint::Pipe(name.clone())
+                    .connect_with_retry()
+                    .await
+                    .unwrap();
+                let (reader, writer) = tokio::io::split(stream);
+                let reader: MsgReader<_, ControlResponse> = MsgReader::new(reader);
+                let mut writer = MsgWriter::new(writer);
+                writer
+                    .write(&start_request(id, workload(id)))
+                    .await
+                    .unwrap();
+                connections.push((reader, writer, id));
+            }
+            for (reader, _writer, id) in &mut connections {
+                let response = reader.read().await.unwrap().unwrap();
+                assert_eq!(response.id, *id);
+                assert_eq!(
+                    start_status(&response).workload_state(),
+                    v2::WorkloadState::Running
+                );
+            }
+            stop_tx.send(()).unwrap();
+        };
+        let transport = async move {
+            serve(&endpoint, bus, ControllerLink::new(), async {
+                let _ = stop_rx.await;
+            })
+            .await
+        };
+        let (served, (), ()) = tokio::join!(transport, core.run(commands), controllers);
+        served.unwrap();
+
+        let mut names = host.started_names();
+        names.sort();
+        assert_eq!(names, ["one", "two"]);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_host_dialing_a_pipe_reconnects_after_its_controller_goes_away() {
+        use tokio::net::windows::named_pipe::ServerOptions;
+
+        let name = unique_pipe("dial");
+        let host = FakeHost::default();
+        let core = core(&host);
+        let (bus, commands) = bus::channel(8);
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let mut server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&name)
+            .unwrap();
+        let controller = async {
+            for id in ["first", "second"] {
+                server.connect().await.unwrap();
+                let next = ServerOptions::new().create(&name).unwrap();
+                let connected = std::mem::replace(&mut server, next);
+                let (reader, writer) = tokio::io::split(connected);
+                let mut reader: MsgReader<_, ControlResponse> = MsgReader::new(reader);
+                let mut writer = MsgWriter::new(writer);
+                writer
+                    .write(&start_request(id, workload(id)))
+                    .await
+                    .unwrap();
+                assert_eq!(reader.read().await.unwrap().unwrap().id, id);
+                // Dropping both halves hangs up; the host dials again.
+            }
+            stop_tx.send(()).unwrap();
+        };
+        let endpoint = ControlEndpoint::Pipe(name.clone());
+        let transport = async move {
+            serve(&endpoint, bus, ControllerLink::new(), async {
+                let _ = stop_rx.await;
+            })
+            .await
+        };
+        let (served, (), ()) = tokio::join!(transport, core.run(commands), controller);
+        served.unwrap();
+        assert_eq!(host.started_names(), ["first", "second"]);
+    }
+
+    #[test]
+    fn an_endpoint_this_platform_lacks_fails_at_once() {
+        #[cfg(unix)]
+        let foreign = ControlEndpoint::Pipe(r"\\.\pipe\x".into());
+        #[cfg(windows)]
+        let foreign = ControlEndpoint::Unix("/tmp/x.sock".into());
+        let err = foreign.connect().err().unwrap();
+        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+        assert!(is_final(&err));
     }
 }

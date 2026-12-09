@@ -214,10 +214,15 @@ mod tests {
         git(&repo, &["config", "commit.gpgsign", "false"]).await;
         git(&repo, &["config", "tag.gpgsign", "false"]).await;
 
+        // Check files out byte for byte. Without this, Git on Windows
+        // (core.autocrlf) turns the README's "\n" into "\r\n" on clone.
+        tokio::fs::write(repo.join(".gitattributes"), "* -text\n")
+            .await
+            .unwrap();
         tokio::fs::write(repo.join("README.md"), "first\n")
             .await
             .unwrap();
-        git(&repo, &["add", "README.md"]).await;
+        git(&repo, &["add", ".gitattributes", "README.md"]).await;
         git(&repo, &["commit", "-q", "-m", "first"]).await;
         let first = git(&repo, &["rev-parse", "HEAD"]).await;
         git(&repo, &["tag", "v1.0.0"]).await;
