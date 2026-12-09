@@ -99,6 +99,7 @@ Note: This quickstart requires the [Rust toolchain](https://www.rust-lang.org/to
 | `meshx deploy`     | Deploy a manifest to MeshX Cloud                                         |
 | `meshx dev`        | Start a development server for a Wasm component                          |
 | `meshx doctor`     | Check the health of your meshx installation and environment              |
+| `meshx host`       | Run a host that takes workloads from a controller                        |
 | `meshx inspect`    | Show a component's WIT imports and exports, from a file or OCI reference |
 | `meshx new`        | Create a new project from a template or git repository                   |
 | `meshx oci`        | Push or pull Wasm components to or from an OCI registry                  |
@@ -155,6 +156,41 @@ system settings.
 ```shell
 meshx completion powershell > $env:UserProfile\\Documents\\WindowsPowerShell\\Scripts\\meshx.ps1
 ```
+
+## Running a host
+
+`meshx host` runs a wash-runtime host with no workloads of its own: a
+controller starts, stops and queries them over a control channel.
+
+```bash
+# Inside a VM, dialing the hypervisor's vsock port 5000
+meshx host --control vsock:5000 --http-addr 0.0.0.0:8080
+
+# Or listening on a Unix socket any number of controllers can connect to
+meshx host --control listen:/run/meshx/host.sock
+```
+
+`--control` takes `vsock:<port>`, `unix:<path>` (dial) or `listen:<path>`.
+Messages are length-prefixed protobuf: an envelope (`meshx.vm.control.v1`)
+around wasmCloud's own `wasmcloud.runtime.v2` workload messages, covering
+start, stop, status, batch status and identity renewal. The schema is in
+[`host_control/envelope.rs`](crates/meshx/src/host_control/envelope.rs).
+
+The host takes the same runtime flags as `wash host` (memory, egress,
+connection limits, OCI and TLS settings, `--drain-delay`); see
+`meshx host --help`. Traces and metrics use the standard
+`OTEL_EXPORTER_OTLP_*` environment variables.
+
+### Workload identity
+
+With `--identity-trust-domain` and `--identity-trust-bundle`, workloads can
+run under a SPIFFE identity their controller grants. The host generates each
+workload's keys and asks the controller, over the same control channel, to
+sign a certificate request or mint a JWT-SVID; the private keys never leave
+the host. Pass `--identity-lease-key KEY_ID=PATH` (an Ed25519 public key in
+PEM) to require that every grant and renewal carries a scheduling lease
+signed for this host. Without identity flags, a start that names an identity
+is refused.
 
 ## Regenerate Cloud OpenAPI
 

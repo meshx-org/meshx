@@ -5,6 +5,7 @@ pub mod config;
 pub mod deploy;
 pub mod dev;
 pub mod doctor;
+pub mod host;
 pub mod inspect;
 pub mod new;
 pub mod oci;

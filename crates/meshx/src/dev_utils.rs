@@ -224,6 +224,47 @@ pub(crate) mod fake_host {
         pub fail_with_err: Mutex<HashSet<String>>,
         /// Workload names whose start reports the Error state
         pub fail_with_state: Mutex<HashSet<String>>,
+        /// Whether the host was built with an identity issuer.
+        pub identity_issuer: bool,
+        /// (workload id, identity ref) of each start that carried a grant.
+        pub granted: Mutex<Vec<(String, Option<String>)>>,
+        /// (workload id, identity ref) of each lease renewal.
+        pub renewed: Mutex<Vec<(String, Option<String>)>>,
+    }
+
+    impl crate::host_control::identity::IdentityHost for FakeHost {
+        fn has_identity_issuer(&self) -> bool {
+            self.identity_issuer
+        }
+
+        async fn workload_start_with_identity(
+            &self,
+            request: WorkloadStartRequest,
+            grant: wash_runtime::host::workload_identity::IdentityGrant,
+        ) -> anyhow::Result<WorkloadStartResponse> {
+            self.granted.lock().unwrap().push((
+                request.workload_id.clone(),
+                grant.identity_ref().map(str::to_string),
+            ));
+            self.workload_start(request).await
+        }
+
+        fn renew_lease(
+            &self,
+            workload_id: &str,
+            identity_ref: Option<&str>,
+            _lease: wash_runtime::host::workload_identity::SchedulingLease,
+        ) -> anyhow::Result<()> {
+            anyhow::ensure!(
+                self.identity_issuer,
+                crate::host_control::identity::NO_ISSUER_TO_RENEW
+            );
+            self.renewed
+                .lock()
+                .unwrap()
+                .push((workload_id.to_string(), identity_ref.map(str::to_string)));
+            Ok(())
+        }
     }
 
     impl FakeHost {
