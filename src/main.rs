@@ -3,11 +3,11 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap_complete::generate;
-use tracing::{Level, error, info, instrument, trace, warn};
-use tracing_subscriber::{EnvFilter, Registry, layer::SubscriberExt, util::SubscriberInitExt};
+use tracing::{Level, error, info, instrument, trace};
 
 use meshx::cli::{
     CONFIG_DIR_NAME, CliCommand, CliCommandExt, CliContext, CommandOutput, OutputKind,
+    WASH_CONFIG_DIR_NAME,
 };
 
 #[derive(Debug, Clone, Parser)]
@@ -43,7 +43,7 @@ struct Cli {
         short = 'l',
         long = "log-level",
         default_value = "info",
-        help = "Set the log level (trace, debug, info, warn, error)",
+        help = "Set the log level, for the console and for OpenTelemetry export (trace, debug, info, warn, error)",
         global = true
     )]
     log_level: Level,
@@ -64,6 +64,16 @@ struct Cli {
         global = true
     )]
     user_config: Option<PathBuf>,
+
+    /// What to measure about guests run by `meshx dev` and `meshx host`:
+    /// `off`, `duration`, or `fuel`.
+    ///
+    /// `duration` counts invocations and failures and times them, for two
+    /// clock reads a call. `fuel` adds an exact count of the operations a guest
+    /// executed, at the price of a counter compiled into every block of its
+    /// code. Exported as OpenTelemetry metrics when `OTEL_*` export is set up.
+    #[clap(long = "meters", global = true, default_value = "duration")]
+    meters: wash_runtime::observability::MeterKind,
 
     /// Path to the project directory
     #[clap(short = 'C', default_value = find_project_root().into_os_string())]
@@ -175,28 +185,46 @@ async fn main() {
     // Auto-detect non-interactive mode if stdin is not a TTY or flag is set
     let non_interactive = non_interactive_flag || !std::io::stdin().is_terminal();
 
-    // Create global context with output kind and directory paths
-    let ctx = match CliContext::builder()
+    let matches = meshx_cmd.get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+
+    // As early as possible, so everything below is logged and, when `OTEL_*`
+    // asks for it, exported. Console logging always works: an exporter that
+    // cannot be built is a warning, not an exit.
+    let observability_shutdown = match wash_runtime::observability::initialize_observability(
+        cli.log_level,
+        !non_interactive,
+        cli.verbose,
+    ) {
+        Ok(shutdown) => shutdown,
+        Err(e) => exit_with_output(
+            &mut std::io::stderr(),
+            CommandOutput::error(format!("failed to initialize observability: {e:#}"), None)
+                .with_output_kind(cli.output),
+        ),
+    };
+
+    // Create global context with output kind and directory paths, honouring
+    // `-C <project>` and `--user-config <file>`
+    let mut ctx_builder = CliContext::builder()
         .non_interactive(non_interactive)
-        .build()
-        .await
-    {
+        .meters(cli.meters)
+        .project_dir(cli.project_path.clone());
+    if let Some(user_config) = &cli.user_config {
+        ctx_builder = ctx_builder.config(user_config.clone());
+    }
+    let ctx = match ctx_builder.build().await {
         Ok(ctx) => ctx,
         Err(e) => {
             error!(error = ?e, "failed to infer global context");
-            // In the rare case that this fails, we'll parse and initialize the CLI here to output properly.
-            let cli = Cli::parse();
-            let (mut stdout, _stderr) = initialize_tracing(cli.log_level, cli.verbose);
+            observability_shutdown();
             exit_with_output(
-                &mut stdout,
+                &mut std::io::stdout(),
                 CommandOutput::error(format!("{e:#}"), None).with_output_kind(cli.output),
             );
         }
     };
     trace!(ctx = ?ctx, "inferred global context");
-
-    let matches = meshx_cmd.get_matches();
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
 
     trace!(cli = ?cli, "parsed CLI");
 
@@ -206,10 +234,8 @@ async fn main() {
         std::process::exit(0);
     };
 
-    // Initialize tracing with the specified log level
-    let (stdout, _stderr) = initialize_tracing(cli.log_level, cli.verbose);
     // Use a buffered writer to prevent broken pipe errors
-    let mut stdout_buf = BufWriter::new(stdout);
+    let mut stdout_buf = BufWriter::new(std::io::stdout());
 
     // Recommend a new version of MeshX if available
     if !non_interactive &&
@@ -225,18 +251,6 @@ async fn main() {
         );
     }
 
-    // Since some interactive commands may hide the cursor, we need to ensure it is shown again on exit
-    // Clone the host Arc to move into the ctrl-c handler
-    if let Err(e) = ctrlc::set_handler(move || {
-        let term = dialoguer::console::Term::stdout();
-        let _ = term.show_cursor();
-
-        // Exit with standard SIGINT code (128 + 2)
-        std::process::exit(130);
-    }) {
-        warn!(err = ?e, "failed to set ctrl_c handler, interactive prompts may not restore cursor visibility");
-    }
-
     let command_output = if let Some(command) = cli.command {
         run_command(ctx, command).await
     } else {
@@ -245,6 +259,10 @@ async fn main() {
             None,
         ))
     };
+
+    // `exit_with_output` ends the process, which would drop whatever the
+    // exporters are still batching.
+    observability_shutdown();
 
     exit_with_output(
         &mut stdout_buf,
@@ -280,67 +298,6 @@ where
     command_output
 }
 
-/// Initialize tracing with a custom format
-///
-/// Returns a tuple of stdout and stderr writers for consistency with the previous API.
-fn initialize_tracing(
-    log_level: Level,
-    verbose: bool,
-) -> (Box<dyn std::io::Write>, Box<dyn std::io::Write>) {
-    // Display logs in a compact, CLI-friendly format
-    if verbose {
-        // Enable dynamic filtering from `RUST_LOG`, fallback to "info"
-        let env_filter = EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| EnvFilter::new(log_level.as_str()));
-
-        let fmt_layer = tracing_subscriber::fmt::layer()
-            .with_writer(std::io::stderr)
-            .with_target(true)
-            .with_thread_ids(true)
-            .with_thread_names(true)
-            .with_level(true)
-            .with_file(true)
-            .with_line_number(true)
-            .with_ansi(true); // Color output for TTY
-
-        // Register all layers with the subscriber
-        Registry::default().with(env_filter).with(fmt_layer).init();
-
-        (Box::new(std::io::stdout()), Box::new(std::io::stderr()))
-    } else {
-        // Enable dynamic filtering from `RUST_LOG`, fallback to "info", but always set wasm_pkg_client=error
-        let env_filter = EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| EnvFilter::new(log_level.as_str()))
-            // wasm_pkg_client/core are a little verbose so we set them to error level in non-verbose mode
-            .add_directive(
-                "wasm_pkg_client=error"
-                    .parse()
-                    .expect("failed to parse wasm_pkg_client directive"),
-            )
-            .add_directive(
-                "wasm_pkg_core=error"
-                    .parse()
-                    .expect("failed to parse wasm_pkg_core directive"),
-            );
-
-        let fmt_layer = tracing_subscriber::fmt::layer()
-            .with_writer(std::io::stderr)
-            .with_target(false)
-            .with_thread_ids(false)
-            .with_thread_names(false)
-            .with_level(true)
-            .with_file(false)
-            .with_line_number(false)
-            .with_ansi(true)
-            .without_time();
-
-        // Register all layers with the subscriber
-        Registry::default().with(env_filter).with(fmt_layer).init();
-
-        (Box::new(std::io::stdout()), Box::new(std::io::stderr()))
-    }
-}
-
 /// Helper function to ensure that we're exiting the program consistently and with the correct output format.
 fn exit_with_output(stdout: &mut impl std::io::Write, output: CommandOutput) -> ! {
     let (message, success) = output.render();
@@ -361,7 +318,10 @@ fn find_project_root() -> PathBuf {
     };
 
     loop {
-        if current_dir.join(CONFIG_DIR_NAME).exists() {
+        // A meshx project, or an upstream wash project/template
+        if current_dir.join(CONFIG_DIR_NAME).exists()
+            || current_dir.join(WASH_CONFIG_DIR_NAME).exists()
+        {
             return current_dir;
         }
 

@@ -67,7 +67,7 @@ Note: This quickstart requires the [Rust toolchain](https://www.rust-lang.org/to
 2. **Create a new component:**
 
    ```bash
-   meshx new https://github.com/wasmCloud/wash.git --subfolder examples/http-hello-world
+   meshx new https://github.com/wasmCloud/wasmCloud.git --subfolder templates/http-hello-world
    ```
 
 3. **Build your component:**
@@ -90,16 +90,17 @@ Note: This quickstart requires the [Rust toolchain](https://www.rust-lang.org/to
 
 ## Commands
 
-| Command            | Description                                                    |
-| ------------------ | -------------------------------------------------------------- |
-| `meshx auth`       | Authenticate with MeshX ID                                     |
-| `meshx config`     | View and manage meshx configuration                             |
-| `meshx completion` | Generate shell completions                                     |
-| `meshx dev`        | Start a development server for a Wasm component                |
-| `meshx deploy`     | Deploy a manifest to MeshX Cloud                               |
-| `meshx doctor`     | Check the health of your meshx installation and environment      |
-| `meshx new`        | Create a new project from a template or git repository         |
-| `meshx update`     | Update MeshX to the latest version                             |
+| Command            | Description                                                              |
+| ------------------ | ------------------------------------------------------------------------ |
+| `meshx auth`       | Authenticate with MeshX ID                                               |
+| `meshx build`      | Build a Wasm component                                                   |
+| `meshx completion` | Generate shell completions                                               |
+| `meshx config`     | View and manage meshx configuration                                      |
+| `meshx deploy`     | Deploy a manifest to MeshX Cloud                                         |
+| `meshx dev`        | Start a development server for a Wasm component                          |
+| `meshx doctor`     | Check the health of your meshx installation and environment              |
+| `meshx new`        | Create a new project from a template or git repository                   |
+| `meshx update`     | Update MeshX to the latest version                                       |
 
 _Run `meshx --help` or `meshx <command> --help` for detailed usage information._
 

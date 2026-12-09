@@ -1,3 +1,5 @@
+use crate::dev_host::{self, HostOptions, RunningHost, TlsPaths};
+use crate::dev_router::DevRouter;
 use crate::dev_utils::{workload_key, workload_start, workloads_equal};
 use crate::types::WorkloadKey;
 use crate::{
@@ -8,32 +10,36 @@ use crate::{
     config::{Config, load_config},
 };
 use anyhow::{Context as _, ensure};
-use fiber_authz_cedar::AuthzEngine;
-use fiber_data::DatastorePlugin;
-use http_server::{HttpServer, DynamicRouter};
 use clap::Args;
 use notify::{Config as NotifyConfig, Event, RecommendedWatcher, RecursiveMode, Watcher};
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
-use tokio::io::AsyncReadExt;
-use tokio::io::AsyncSeekExt;
-use tokio::io::SeekFrom;
-use tokio::{fs::File, select, sync::mpsc};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+use tokio::{select, sync::mpsc};
 use tracing::{debug, error, info, warn};
 use wash_runtime::{host::HostApi, types::WorkloadStopRequest};
 
-use wash_runtime::{
-    host::{
-        Host,
-    },
-    plugin::{wasi_config::DynamicConfig, wasi_logging::TracingLogger},
-};
+/// Default `wasi:blobstore` folder for `meshx dev`, under the meshx data
+/// directory. `meshx config cleanup --dev-data` removes it.
+pub(crate) const DEV_BLOBSTORE_DIR: &str = "dev_blobstore";
 
-async fn load_state_file(file: &mut File) -> anyhow::Result<crate::types::ConfigFile> {
-    file.seek(SeekFrom::Start(0)).await?;
-    let mut content = String::new();
-    file.read_to_string(&mut content).await?;
-    let cfg: crate::types::ConfigFile = serde_yaml::from_str(&content)?;
+/// Read the manifest by path each time, so a save that replaces the file
+/// (write-then-rename, as many editors do) is picked up.
+async fn load_state_file(path: &Path) -> anyhow::Result<crate::types::ConfigFile> {
+    let content = tokio::fs::read_to_string(path)
+        .await
+        .with_context(|| format!("failed to read manifest '{}'", path.display()))?;
+    let cfg: crate::types::ConfigFile = serde_yaml::from_str(&content)
+        .with_context(|| format!("failed to parse manifest '{}'", path.display()))?;
     Ok(cfg)
+}
+
+/// A workload `meshx dev` started: what the manifest asked for and the id
+/// the host gave it.
+pub(crate) struct RunningWorkload {
+    spec: crate::types::Workload,
+    workload_id: String,
 }
 
 #[derive(Debug, Clone, Args)]
@@ -42,9 +48,10 @@ pub struct DevCommand {
     #[clap(name = "manifest-file", default_value = "./state.yaml")]
     pub manifest_path: PathBuf,
 
-    /// The address on which the HTTP server will listen
-    #[clap(long = "address", default_value = "0.0.0.0:8080")]
-    pub address: String,
+    /// The address on which the HTTP server will listen. Overrides `dev.address`
+    /// in config; defaults to 0.0.0.0:8080.
+    #[clap(long = "address")]
+    pub address: Option<String>,
 
     // TODO: filesystem root?
     /// The root directory for the blobstore to use for `wasi:blobstore/blobstore`. Defaults to a subfolder in the meshx data directory.
@@ -82,11 +89,16 @@ fn create_async_watcher() -> notify::Result<(
     Ok((watcher, rx))
 }
 
+/// Bring the running workloads in line with the manifest. A workload that
+/// fails to start is logged and skipped, so one bad entry does not end the
+/// session; it is retried on the next manifest change.
 pub(crate) async fn reconcile(
-    host: &wash_runtime::host::Host,
-    running: &mut HashMap<WorkloadKey, crate::types::Workload>,
+    host: &impl HostApi,
+    router: &DevRouter,
+    running: &mut HashMap<WorkloadKey, RunningWorkload>,
     desired: Vec<crate::types::Workload>,
-) -> anyhow::Result<()> {
+    base_dir: &Path,
+) {
     let mut desired_indexed = HashMap::new();
     for req in desired {
         desired_indexed.insert(workload_key(&req), req);
@@ -94,43 +106,58 @@ pub(crate) async fn reconcile(
 
     // Stop workloads that are no longer desired
     for key in running.keys().cloned().collect::<Vec<_>>() {
-        if !desired_indexed.contains_key(&key) {
-            let workload_id = format!("{}:{}", key.0, key.1);
-            tracing::info!("Stopping workload {workload_id}");
-            host.workload_stop(WorkloadStopRequest { workload_id })
-                .await?;
-            running.remove(&key);
+        if !desired_indexed.contains_key(&key)
+            && let Some(stopped) = running.remove(&key)
+        {
+            info!(namespace = %key.0, name = %key.1, "stopping workload");
+            stop(host, &stopped.workload_id).await;
         }
     }
 
     // Start or restart workloads
     for (key, desired_req) in desired_indexed {
-        match running.get(&key) {
-            None => {
-                // New workload
-                tracing::info!("Starting new workload {:?}:{:?}", key.0, key.1);
-                workload_start(host, desired_req.clone()).await?;
-                running.insert(key, desired_req);
+        if let Some(existing) = running.get(&key) {
+            if workloads_equal(&existing.spec, &desired_req) {
+                continue;
             }
-            Some(existing_req) => {
-                if !workloads_equal(existing_req, &desired_req) {
-                    // Changed workload: stop & restart
-                    let workload_id = format!("{}:{}", key.0, key.1);
-                    tracing::info!("Restarting workload {workload_id}");
-                    host.workload_stop(WorkloadStopRequest { workload_id })
-                        .await?;
-                    workload_start(host, desired_req.clone()).await?;
-                    running.insert(key, desired_req);
-                }
+            info!(namespace = %key.0, name = %key.1, "restarting workload");
+            stop(host, &existing.workload_id).await;
+            running.remove(&key);
+        } else {
+            info!(namespace = %key.0, name = %key.1, "starting new workload");
+        }
+        match workload_start(host, router, desired_req.clone(), base_dir).await {
+            Ok(workload_id) => {
+                running.insert(
+                    key,
+                    RunningWorkload {
+                        spec: desired_req,
+                        workload_id,
+                    },
+                );
             }
+            Err(e) => error!(namespace = %key.0, name = %key.1, "failed to start workload: {e:#}"),
         }
     }
+}
 
-    Ok(())
+async fn stop(host: &impl HostApi, workload_id: &str) {
+    if let Err(e) = host
+        .workload_stop(WorkloadStopRequest {
+            workload_id: workload_id.to_string(),
+        })
+        .await
+    {
+        warn!(workload_id, "failed to stop workload: {e:#}");
+    }
 }
 
 impl CliCommand for DevCommand {
     async fn handle(&self, ctx: &CliContext) -> anyhow::Result<CommandOutput> {
+        // Armed before startup, so a signal while pulling images or starting
+        // the host still ends the process rather than being ignored.
+        let shutdown = crate::cli::signal::arm()?;
+
         let project_dir = ctx.project_dir();
         info!(path = ?project_dir, "starting development session for project");
 
@@ -163,147 +190,127 @@ impl CliCommand for DevCommand {
         }
 
         let dev_config = config.dev();
-        let http_addr = dev_config
+        // Command-line flags win over config, which wins over the defaults.
+        let http_addr = self
             .address
             .clone()
+            .or_else(|| dev_config.address.clone())
             .unwrap_or_else(|| "0.0.0.0:8080".to_string());
+        let tls_cert_path = self.tls_cert.clone().or(dev_config.tls_cert_path.clone());
+        let tls_key_path = self.tls_key.clone().or(dev_config.tls_key_path.clone());
+        let tls_ca_path = self.tls_ca.clone().or(dev_config.tls_ca_path.clone());
 
-        let mut manifest_file = File::open(&self.manifest_path).await?;
+        let manifest_path = std::path::absolute(&self.manifest_path)
+            .with_context(|| format!("invalid manifest path '{}'", self.manifest_path.display()))?;
+        ensure!(
+            manifest_path.is_file(),
+            "manifest '{}' does not exist",
+            manifest_path.display()
+        );
+        let manifest_dir = manifest_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
 
-        info!(manifest = ?self.manifest_path, "watching file for updates");
+        info!(manifest = ?manifest_path, "watching file for updates");
 
         let mut running = HashMap::new();
 
-        let mut host_builder = Host::builder();
-
-        // Enable wasi config
-        host_builder = host_builder.with_plugin(Arc::new(DynamicConfig::default()))?;
-
-        let volume_root = self
+        // Storage paths: CLI flag, then config (relative to the project), then
+        // a folder in the meshx data directory.
+        let blobstore_root = self
             .blobstore_root
             .clone()
-            .unwrap_or_else(|| ctx.data_dir().join("dev_blobstore"));
+            .or_else(|| {
+                dev_config
+                    .wasi_blobstore_path
+                    .as_ref()
+                    .map(|p| project_dir.join(p))
+            })
+            .unwrap_or_else(|| ctx.data_dir().join(DEV_BLOBSTORE_DIR));
 
-        // Ensure the blobstore root directory exists
-        if !volume_root.exists() {
-            tokio::fs::create_dir_all(&volume_root)
-                .await
-                .context("failed to create blobstore root directory")?;
+        for warning in dev_config.unused_key_warnings() {
+            warn!("{warning}");
         }
-        debug!(path = ?volume_root.display(), "using blobstore root directory");
 
-        let http_handler = DynamicRouter::default();
-        // TODO(#19): Only spawn the server if the component exports wasi:http
-        // Configure HTTP server with optional TLS, enable HTTP Server
-        let protocol = if let (Some(cert_path), Some(key_path)) =
-            (&dev_config.tls_cert_path, &dev_config.tls_key_path)
-        {
-            ensure!(
-                cert_path.exists(),
-                "TLS certificate file does not exist: {}",
-                cert_path.display()
-            );
-            ensure!(
-                key_path.exists(),
-                "TLS private key file does not exist: {}",
-                key_path.display()
-            );
-
-            if let Some(ca_path) = &dev_config.tls_ca_path {
-                ensure!(
-                    ca_path.exists(),
-                    "CA certificate file does not exist: {}",
-                    ca_path.display()
-                );
-            }
-
-            let http_server = HttpServer::new_with_tls(
-                http_handler,
-                http_addr.parse()?,
-                cert_path,
-                key_path,
-                dev_config.tls_ca_path.as_deref(),
-            )
-            .await?;
-
-            host_builder = host_builder.with_http_handler(Arc::new(http_server));
-
-            debug!("TLS configured - server will use HTTPS");
-            "https"
-        } else {
-            debug!("No TLS configuration provided - server will use HTTP");
-            let http_server = HttpServer::new(http_handler, http_addr.parse()?);
-            host_builder = host_builder.with_http_handler(Arc::new(http_server));
-            "http"
+        let tls = match (tls_cert_path, tls_key_path) {
+            (Some(cert), Some(key)) => Some(TlsPaths {
+                cert,
+                key,
+                ca: tls_ca_path,
+            }),
+            _ => None,
         };
+        let RunningHost {
+            host,
+            router,
+            scheme: protocol,
+        } = dev_host::start(HostOptions {
+            http_addr: http_addr
+                .parse()
+                .with_context(|| format!("invalid dev address '{http_addr}'"))?,
+            tls,
+            keyvalue_path: dev_config
+                .wasi_keyvalue_path
+                .as_ref()
+                .map(|p| project_dir.join(p)),
+            blobstore_root,
+            wasi_webgpu: dev_config.wasi_webgpu,
+            wasi_otel: dev_config.wasi_otel,
+            meters: ctx.meters(),
+        })
+        .await?;
 
-        // Add logging plugin
-        host_builder = host_builder.with_plugin(Arc::new(TracingLogger::default()))?;
-        // Add authz plugin
-        host_builder = host_builder.with_plugin(Arc::new(AuthzEngine::default()))?;
-        // Add data plugin
-        host_builder = host_builder.with_plugin(Arc::new(DatastorePlugin::default()))?;
-
-        debug!("Logging plugin registered");
-
-        let host = host_builder.build()?;
-        let host = host.start().await?;
-
-        match load_state_file(&mut manifest_file).await {
+        match load_state_file(&manifest_path).await {
             Ok(cfg) => {
-                info!("loaded file {:?}", cfg);
-
-                reconcile(&host, &mut running, cfg.workloads).await?;
+                debug!("loaded manifest {:?}", cfg);
+                reconcile(&host, &router, &mut running, cfg.workloads, &manifest_dir).await;
             }
-            Err(e) => error!("failed to reload config: {e}"),
+            Err(e) => error!("failed to load manifest: {e:#}"),
         }
 
-        let host_id = host.id().to_string();
-        let host = host.clone();
-
-        //let (one_shot_tx, mut one_shot_rx) = oneshot::channel();
         let (mut watcher, mut watcher_rx) = create_async_watcher()?;
 
-        // Add a path to be watched. All files and directories at that path and
-        // below will be monitored for changes.
-        watcher.watch(self.manifest_path.as_ref(), RecursiveMode::Recursive)?;
+        // Watch the manifest's directory, not the file: a save that replaces
+        // the file would otherwise end the watch.
+        watcher.watch(&manifest_dir, RecursiveMode::NonRecursive)?;
 
-        let (stop_tx, mut stop_rx) = mpsc::channel::<()>(1);
-
-        // Spawn a task to handle Ctrl + C signal
-        tokio::spawn(async move {
-            tokio::signal::ctrl_c()
-                .await
-                .context("failed to wait for ctrl_c signal")?;
-            stop_tx
-                .send(())
-                .await
-                .context("failed to send stop signal after receiving Ctrl + c")?;
-            Result::<_, anyhow::Error>::Ok(())
-        });
+        // Workloads are running, so from here a signal stops the session
+        // cleanly instead of ending the process; a second one exits at once.
+        let stopped = shutdown.ready();
+        tokio::pin!(stopped);
 
         info!("development session started successfully");
-        info!(address = %format!("{}://{}", protocol, self.address), "listening for HTTP requests");
-        info!("watching for file changes (press Ctrl+c to stop)...");
+        info!(address = %format!("{protocol}://{http_addr}"), "listening for HTTP requests");
+        info!("watching the manifest for changes (Ctrl+C or SIGTERM to stop)...");
 
         loop {
             select! {
-                // Process a stop
-                _ = stop_rx.recv() => {
-                    info!("Stopping development session ...");
+                _ = &mut stopped => {
+                    info!("stopping development session...");
                     break;
                 },
                 Some(res) = watcher_rx.recv() => {
                     match res {
                         Ok(event) => {
-                            info!("config changed, reloading");
-                            match load_state_file(&mut manifest_file).await {
+                            let touches_manifest = event.paths.iter().any(|p| p == &manifest_path);
+                            if !touches_manifest || event.kind.is_access() {
+                                continue;
+                            }
+                            // Editors often save in several steps; let them settle
+                            // and coalesce the burst into one reload.
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                            while watcher_rx.try_recv().is_ok() {}
+                            if !manifest_path.is_file() {
+                                continue;
+                            }
+                            info!("manifest changed, reloading");
+                            match load_state_file(&manifest_path).await {
                                 Ok(cfg) => {
-                                    info!("loaded file {:?}", cfg);
-
-                                    reconcile(&host, &mut running, cfg.workloads).await?;
+                                    debug!("loaded manifest {:?}", cfg);
+                                    reconcile(&host, &router, &mut running, cfg.workloads, &manifest_dir).await;
                                 }
-                                Err(e) => error!("failed to reload config: {e}"),
+                                Err(e) => error!("failed to reload manifest: {e:#}"),
                             }
                         }
                         Err(e) => error!("watch error: {:?}", e),
@@ -312,9 +319,216 @@ impl CliCommand for DevCommand {
             }
         }
 
+        stop_all(&host, &router, &mut running).await;
+
         Ok(CommandOutput::ok(
             "Development command executed successfully".to_string(),
             None,
         ))
+    }
+}
+
+/// Stop every workload this session started and drop their secrets.
+async fn stop_all(
+    host: &impl HostApi,
+    router: &DevRouter,
+    running: &mut HashMap<WorkloadKey, RunningWorkload>,
+) {
+    for ((namespace, name), workload) in running.drain() {
+        info!(%namespace, %name, "stopping workload");
+        stop(host, &workload.workload_id).await;
+        router.unbind_secrets(&workload.workload_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dev_utils::fake_host::FakeHost;
+
+    fn wasm_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("c.wasm"), b"\0asm").unwrap();
+        dir
+    }
+
+    fn workload(dir: &Path, name: &str, env: &str) -> crate::types::Workload {
+        serde_yaml::from_str(&format!(
+            "name: {name}\nnamespace: default\ncomponents:\n  - {{name: c, image: 'file://{}', poolSize: 0, maxInvocations: 0}}\nenvironment: {{V: '{env}'}}\n",
+            dir.join("c.wasm").display()
+        ))
+        .unwrap()
+    }
+
+    fn id_of(running: &HashMap<WorkloadKey, RunningWorkload>, name: &str) -> String {
+        running[&("default".to_string(), name.to_string())]
+            .workload_id
+            .clone()
+    }
+
+    #[tokio::test]
+    async fn reconcile_starts_keeps_restarts_and_stops_by_the_real_id() {
+        let dir = wasm_dir();
+        let host = FakeHost::default();
+        let router = DevRouter::default();
+        let mut running = HashMap::new();
+        let d = dir.path();
+
+        reconcile(
+            &host,
+            &router,
+            &mut running,
+            vec![workload(d, "a", "1"), workload(d, "b", "1")],
+            d,
+        )
+        .await;
+        let mut started = host.started_names();
+        started.sort();
+        assert_eq!(started, ["a", "b"]);
+        let (a1, b1) = (id_of(&running, "a"), id_of(&running, "b"));
+
+        // Same manifest again: nothing restarts
+        reconcile(
+            &host,
+            &router,
+            &mut running,
+            vec![workload(d, "a", "1"), workload(d, "b", "1")],
+            d,
+        )
+        .await;
+        assert_eq!(host.started_names().len(), 2);
+        assert!(host.stopped().is_empty());
+
+        // `a` changes: the old instance stops by its id, a new one starts
+        reconcile(
+            &host,
+            &router,
+            &mut running,
+            vec![workload(d, "a", "2"), workload(d, "b", "1")],
+            d,
+        )
+        .await;
+        assert_eq!(host.stopped(), std::slice::from_ref(&a1));
+        let a2 = id_of(&running, "a");
+        assert_ne!(a1, a2);
+        assert_eq!(id_of(&running, "b"), b1);
+
+        // `b` leaves the manifest: stopped by its id
+        reconcile(&host, &router, &mut running, vec![workload(d, "a", "2")], d).await;
+        assert_eq!(host.stopped(), [a1, b1]);
+        assert_eq!(running.len(), 1);
+        assert_eq!(id_of(&running, "a"), a2);
+
+        // An empty manifest stops everything
+        reconcile(&host, &router, &mut running, vec![], d).await;
+        assert!(running.is_empty());
+        assert_eq!(host.stopped().last(), Some(&a2));
+    }
+
+    #[tokio::test]
+    async fn a_failing_workload_does_not_block_the_others_and_is_retried() {
+        let dir = wasm_dir();
+        let d = dir.path();
+        let host = FakeHost::default();
+        host.fail_with_err.lock().unwrap().insert("bad".into());
+        host.fail_with_state
+            .lock()
+            .unwrap()
+            .insert("errored".into());
+        let router = DevRouter::default();
+        let mut running = HashMap::new();
+        let desired = || {
+            vec![
+                workload(d, "bad", "1"),
+                workload(d, "errored", "1"),
+                workload(d, "good", "1"),
+            ]
+        };
+
+        reconcile(&host, &router, &mut running, desired(), d).await;
+        assert_eq!(running.len(), 1);
+        assert!(running.contains_key(&("default".to_string(), "good".to_string())));
+
+        // Not recorded as running, so the next reconcile tries them again
+        host.fail_with_err.lock().unwrap().clear();
+        host.fail_with_state.lock().unwrap().clear();
+        reconcile(&host, &router, &mut running, desired(), d).await;
+        assert_eq!(running.len(), 3);
+        let good_starts = host.started_names().iter().filter(|n| *n == "good").count();
+        assert_eq!(
+            good_starts, 1,
+            "an unchanged running workload is left alone"
+        );
+        assert!(host.stopped().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_restart_that_fails_leaves_the_workload_stopped_until_fixed() {
+        let dir = wasm_dir();
+        let d = dir.path();
+        let host = FakeHost::default();
+        let router = DevRouter::default();
+        let mut running = HashMap::new();
+
+        reconcile(&host, &router, &mut running, vec![workload(d, "a", "1")], d).await;
+        let old = id_of(&running, "a");
+        host.fail_with_err.lock().unwrap().insert("a".into());
+        reconcile(&host, &router, &mut running, vec![workload(d, "a", "2")], d).await;
+        assert_eq!(host.stopped(), [old]);
+        assert!(running.is_empty());
+
+        host.fail_with_err.lock().unwrap().clear();
+        reconcile(&host, &router, &mut running, vec![workload(d, "a", "2")], d).await;
+        assert_eq!(running.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn manifest_errors_name_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("state.yaml");
+        let err = load_state_file(&missing).await.unwrap_err();
+        assert!(format!("{err:#}").contains("state.yaml"), "{err:#}");
+
+        std::fs::write(&missing, "apiVersion: v1\nworkloads: [{name: a}]\n").unwrap();
+        let err = load_state_file(&missing).await.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("failed to parse manifest"),
+            "{err:#}"
+        );
+
+        std::fs::write(&missing, "apiVersion: v1\nworkloads: []\n").unwrap();
+        assert!(
+            load_state_file(&missing)
+                .await
+                .unwrap()
+                .workloads
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_all_stops_every_workload_and_drops_its_secrets() {
+        let dir = wasm_dir();
+        let d = dir.path();
+        let host = FakeHost::default();
+        let router = DevRouter::default();
+        let mut running = HashMap::new();
+        reconcile(
+            &host,
+            &router,
+            &mut running,
+            vec![workload(d, "a", "1"), workload(d, "b", "1")],
+            d,
+        )
+        .await;
+        let mut ids = vec![id_of(&running, "a"), id_of(&running, "b")];
+        router.bind_secrets(&ids[0], vec![]);
+
+        stop_all(&host, &router, &mut running).await;
+        assert!(running.is_empty());
+        let mut stopped = host.stopped();
+        stopped.sort();
+        ids.sort();
+        assert_eq!(stopped, ids);
     }
 }

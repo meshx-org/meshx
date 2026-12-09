@@ -59,6 +59,22 @@ pub struct Workload {
     #[serde(rename = "hostInterfaces")]
     pub host_interfaces: Option<Vec<HostInterface>>,
     pub volumes: Option<Vec<Volume>>,
+    /// Environment variables for every component and the service. A
+    /// component's own `environment` overrides individual keys.
+    #[serde(default)]
+    pub environment: HashMap<String, String>,
+    /// `wasi:config` values for every component and the service. A
+    /// component's own `config` overrides individual keys.
+    #[serde(default)]
+    pub config: HashMap<String, String>,
+    /// Hosts outgoing HTTP may reach, e.g. `api.example.com` or
+    /// `https://api.example.com:443`. Unset allows any host (`*`), as
+    /// upstream `wash dev` does; `[]` denies all.
+    #[serde(default, rename = "allowedHosts")]
+    pub allowed_hosts: Option<Vec<String>>,
+    /// Secrets the workload sends by placeholder (see [`crate::dev_secrets`]).
+    #[serde(default)]
+    pub secrets: Vec<crate::dev_secrets::WorkloadSecret>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -104,6 +120,15 @@ pub struct Component {
     pub pool_size: i32,
     #[serde(rename = "maxInvocations")]
     pub max_invocations: i32,
+    /// Overrides keys of the workload's `environment` for this component.
+    #[serde(default)]
+    pub environment: HashMap<String, String>,
+    /// Overrides keys of the workload's `config` for this component.
+    #[serde(default)]
+    pub config: HashMap<String, String>,
+    /// Replaces the workload's `allowedHosts` for this component.
+    #[serde(default, rename = "allowedHosts")]
+    pub allowed_hosts: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -111,7 +136,13 @@ pub struct HostInterface {
     pub namespace: String,
     pub package: String,
     pub interfaces: HashSet<String>,
+    #[serde(default)]
     pub config: HashMap<String, String>,
+    /// Names this instance of the interface, for components that import it
+    /// more than once via `(implements ..)`. Each named instance can pick its
+    /// own backend through `config` (e.g. `backend: redis`, `url: ...`).
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 impl From<&HostInterface> for WitInterface {
@@ -120,8 +151,9 @@ impl From<&HostInterface> for WitInterface {
             namespace: hi.namespace.clone(),
             package: hi.package.clone(),
             interfaces: hi.interfaces.iter().cloned().collect(),
-            config: hi.config.clone(),
+            config: hi.config.clone().into(),
             version: None,
+            name: hi.name.clone(),
         }
     }
 }
@@ -132,8 +164,9 @@ impl From<HostInterface> for WitInterface {
             namespace: hi.namespace,
             package: hi.package,
             interfaces: hi.interfaces.into_iter().collect(),
-            config: hi.config.clone(),
+            config: hi.config.into(),
             version: None,
+            name: hi.name,
         }
     }
 }

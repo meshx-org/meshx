@@ -1,18 +1,23 @@
 //! CLI command for building components
 
-use std::{path::PathBuf, process::Stdio, vec};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    vec,
+};
 
 use anyhow::{Context as _, anyhow, bail};
 use clap::Args;
 use serde::Serialize;
 use tokio::process::Command;
 use tracing::{debug, error, info, instrument, trace};
+use wasi_preview1_component_adapter_provider::WASI_SNAPSHOT_PREVIEW1_REACTOR_ADAPTER;
 
 use crate::wit::WitConfig;
 use crate::{
     cli::{CliCommand, CliContext, CommandOutput},
     config::Config,
-    wit::{CommonPackageArgs, WkgFetcher, load_lock_file},
+    wit::{WkgFetcher, load_lock_file},
 };
 
 /// CLI command for building components
@@ -26,17 +31,8 @@ pub struct ComponentBuildCommand {
 impl CliCommand for ComponentBuildCommand {
     #[instrument(level = "debug", skip(self, ctx), name = "component_build")]
     async fn handle(&self, ctx: &CliContext) -> anyhow::Result<CommandOutput> {
-        // Load configuration with CLI arguments override
         let mut config = ctx.load_config(None::<Config>)?;
-        // Ensure the CLI argument takes precedence
-        if let Some(wit) = config.wit.as_mut() {
-            wit.skip_fetch = self.skip_fetch;
-        } else {
-            config.wit = Some(WitConfig {
-                skip_fetch: self.skip_fetch,
-                ..Default::default()
-            })
-        }
+        apply_skip_fetch_flag(&mut config, self.skip_fetch);
 
         let result = build_component(ctx, &config).await?;
 
@@ -50,6 +46,17 @@ impl CliCommand for ComponentBuildCommand {
                 "project_path": result.project_path,
             })),
         ))
+    }
+}
+
+/// Layer the `--skip-fetch` flag over `wit.skip_fetch` from the loaded config.
+///
+/// The flag can only turn fetching off. Leaving out a plain switch can't be
+/// told apart from asking for a fetch, so treating its absence as "fetch"
+/// would throw away a `wit.skip_fetch: true` from the project or user config.
+fn apply_skip_fetch_flag(config: &mut Config, skip_fetch: bool) {
+    if skip_fetch {
+        config.wit.get_or_insert_with(WitConfig::default).skip_fetch = true;
     }
 }
 
@@ -76,23 +83,6 @@ pub async fn build_component(
         .command
         .ok_or(anyhow!("build.command is required in meshx config"))?;
     perform_component_build(ctx, config, command).await
-}
-
-pub async fn build_dev_component(
-    ctx: &CliContext,
-    config: &Config,
-) -> anyhow::Result<ComponentBuildResult> {
-    let dev_config = config.dev();
-
-    let build_command = if let Some(dev_command) = &dev_config.command {
-        dev_command.clone()
-    } else {
-        config
-            .build()
-            .command
-            .ok_or(anyhow!("build.command is required in meshx config"))?
-    };
-    perform_component_build(ctx, config, &build_command).await
 }
 
 /// Build a component at the specified project path
@@ -231,22 +221,14 @@ impl ComponentBuilder {
 
         // Create WIT fetcher from configuration
         let mut lock_file = load_lock_file(&self.project_path).await?;
-        let args = CommonPackageArgs {
-            config: None, // TODO(#1): config
-            cache: Some(ctx.cache_dir().join("package_cache")),
-        };
-        let wkg_config = wasm_pkg_core::config::Config::load().await?;
-        let mut fetcher = WkgFetcher::from_common(&args, wkg_config).await?;
-
-        // Apply WIT source overrides if present in configuration
-        if let Some(wit_config) = &config.wit
-            && !wit_config.sources.is_empty()
-        {
-            debug!("applying WIT source overrides: {:?}", wit_config.sources);
+        // The project's wkg.toml, then the `wit` config (registry auth, sources)
+        let mut fetcher =
+            WkgFetcher::for_project(ctx.cache_dir().join("package_cache"), &self.project_path)
+                .await?;
+        if let Some(wit_config) = &config.wit {
             fetcher
-                .resolve_extended_pull_configs(&wit_config.sources, &self.project_path)
-                .await
-                .context("failed to resolve WIT source overrides")?;
+                .apply_wit_config(wit_config, &self.project_path)
+                .await?;
         }
 
         // Fetch dependencies
@@ -315,7 +297,10 @@ impl ComponentBuilder {
         let component_path = component_path.canonicalize().unwrap_or(component_path);
 
         match std::fs::exists(&component_path) {
-            Ok(true) => Ok(component_path),
+            Ok(true) => {
+                wrap_p1_core_module_if_needed(&component_path)?;
+                Ok(component_path)
+            }
             Ok(false) => {
                 anyhow::bail!(
                     "build command completed successfully but component not found at expected path: {}",
@@ -342,5 +327,103 @@ impl ComponentBuilder {
     async fn run_post_build_hook(&self) -> anyhow::Result<()> {
         trace!("running post-build hook (placeholder)");
         Ok(())
+    }
+}
+
+/// If a build produced a `wasm32-wasip1` core module rather than a component,
+/// wrap it with the WASI reactor adapter to make it a component. A P3 (async)
+/// Rust build targets wasip1 and emits a core module; a wasip2 build emits a
+/// component directly and is left untouched.
+fn wrap_p1_core_module_if_needed(path: &Path) -> anyhow::Result<()> {
+    let bytes = std::fs::read(path)
+        .with_context(|| format!("failed to read build output {}", path.display()))?;
+    if !is_core_wasm_module(&bytes) {
+        return Ok(());
+    }
+    let component = wit_component::ComponentEncoder::default()
+        .validate(true)
+        .module(&bytes)
+        .context("failed to load the core module for adapter wrapping")?
+        .adapter(
+            "wasi_snapshot_preview1",
+            WASI_SNAPSHOT_PREVIEW1_REACTOR_ADAPTER,
+        )
+        .context("failed to set the WASI reactor adapter")?
+        .encode()
+        .context("failed to wrap the core module with the WASI reactor adapter")?;
+    std::fs::write(path, component)
+        .with_context(|| format!("failed to write component to {}", path.display()))?;
+    info!(path = %path.display(), "wrapped wasip1 core module into a component");
+    Ok(())
+}
+
+/// Both a core module and a component start with `\0asm`; the high half of the
+/// version field (bytes 6..8) is the layer: `00 00` for a core module, `01 00`
+/// for a component.
+fn is_core_wasm_module(bytes: &[u8]) -> bool {
+    matches!(
+        bytes.get(..8),
+        Some(&[0x00, 0x61, 0x73, 0x6d, _, _, 0x00, 0x00])
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::{apply_skip_fetch_flag, is_core_wasm_module};
+    use crate::{config::Config, wit::WitConfig};
+
+    fn config_with_wit(skip_fetch: bool) -> Config {
+        Config {
+            wit: Some(WitConfig {
+                skip_fetch,
+                sources: HashMap::from([("example:dep".to_string(), "./wit-deps".to_string())]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn skip_fetch(config: &Config) -> bool {
+        config.wit.as_ref().is_some_and(|w| w.skip_fetch)
+    }
+
+    #[test]
+    fn config_skip_fetch_survives_absent_flag() {
+        let mut config = config_with_wit(true);
+        apply_skip_fetch_flag(&mut config, false);
+        assert!(skip_fetch(&config));
+    }
+
+    #[test]
+    fn flag_skips_fetch_and_keeps_the_rest_of_the_wit_section() {
+        let mut config = config_with_wit(false);
+        apply_skip_fetch_flag(&mut config, true);
+        assert!(skip_fetch(&config));
+        assert!(config.wit.unwrap().sources.contains_key("example:dep"));
+
+        let mut config = Config::default();
+        apply_skip_fetch_flag(&mut config, true);
+        assert!(skip_fetch(&config));
+    }
+
+    #[test]
+    fn fetch_stays_on_by_default() {
+        let mut config = Config::default();
+        apply_skip_fetch_flag(&mut config, false);
+        assert!(config.wit.is_none());
+    }
+
+    #[test]
+    fn distinguishes_core_module_from_component() {
+        assert!(is_core_wasm_module(&[
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00
+        ]));
+        assert!(!is_core_wasm_module(&[
+            0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00
+        ]));
+        assert!(!is_core_wasm_module(b"not wasm"));
+        assert!(!is_core_wasm_module(&[0x00, 0x61, 0x73, 0x6d]));
     }
 }

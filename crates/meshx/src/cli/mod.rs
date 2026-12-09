@@ -6,6 +6,7 @@ pub mod deploy;
 pub mod dev;
 pub mod doctor;
 pub mod new;
+pub mod signal;
 pub mod update;
 
 use etcetera::{
@@ -34,6 +35,9 @@ use tracing::{debug, instrument, trace};
 
 pub const CONFIG_FILE_NAME: &str = "config.yaml";
 pub const CONFIG_DIR_NAME: &str = ".meshx";
+/// Where upstream `wash` projects and templates keep their config. meshx reads
+/// it when a project has no `.meshx` config, but never writes there.
+pub const WASH_CONFIG_DIR_NAME: &str = ".wash";
 
 pub const VALID_CONFIG_FILES: [&str; 4] =
     ["config.yaml", "config.yml", "config.json", "config.toml"];
@@ -280,6 +284,13 @@ pub struct CliContext {
     config: Option<PathBuf>,
     // path to project dir. Usually current working dir
     project_dir: PathBuf,
+    // never prompt: set by --non-interactive or when stdin is not a terminal
+    non_interactive: bool,
+    // what `--meters` asked to measure about guests
+    meters: wash_runtime::observability::MeterKind,
+    // where meshx was started, before it moved into the project dir; paths
+    // the user typed (e.g. an output file) are relative to this
+    original_working_dir: PathBuf,
 }
 
 impl Deref for CliContext {
@@ -294,6 +305,7 @@ impl Deref for CliContext {
 #[derive(Default)]
 pub struct CliContextBuilder {
     non_interactive: bool,
+    meters: wash_runtime::observability::MeterKind,
     config: Option<PathBuf>,
     project_dir: Option<PathBuf>,
 }
@@ -301,6 +313,12 @@ pub struct CliContextBuilder {
 impl CliContextBuilder {
     pub fn non_interactive(mut self, non_interactive: bool) -> Self {
         self.non_interactive = non_interactive;
+        self
+    }
+
+    /// What hosts this process runs measure about their guests (`--meters`).
+    pub fn meters(mut self, meters: wash_runtime::observability::MeterKind) -> Self {
+        self.meters = meters;
         self
     }
 
@@ -375,6 +393,7 @@ impl CliContextBuilder {
             None => std::env::current_dir()?,
         };
 
+        let original_working_dir = std::env::current_dir().unwrap_or_else(|_| project_dir.clone());
         // Change working directory to project path
         std::env::set_current_dir(&project_dir).context("failed to open project directory")?;
 
@@ -382,6 +401,9 @@ impl CliContextBuilder {
             app_strategy,
             project_dir,
             config: self.config,
+            non_interactive: self.non_interactive,
+            meters: self.meters,
+            original_working_dir,
         };
 
         Ok(ctx)
@@ -392,6 +414,40 @@ impl CliContext {
     /// Creates a new CliContext builder with default settings
     pub fn builder() -> CliContextBuilder {
         CliContextBuilder::default()
+    }
+
+    /// The directory meshx was started in, before it moved into the project
+    /// directory. Resolve relative paths the user typed against this.
+    pub fn original_working_dir(&self) -> &PathBuf {
+        &self.original_working_dir
+    }
+
+    /// What hosts this process runs measure about their guests (`--meters`).
+    pub fn meters(&self) -> wash_runtime::observability::MeterKind {
+        self.meters
+    }
+
+    /// Whether prompts are disabled (`--non-interactive`, or stdin is not a terminal)
+    pub fn is_non_interactive(&self) -> bool {
+        self.non_interactive
+    }
+
+    /// Ask a yes/no question. Returns `default` without asking when
+    /// non-interactive, so a caller decides what an unattended run means.
+    pub fn request_confirmation(
+        &self,
+        prompt: impl Into<String>,
+        default: bool,
+    ) -> anyhow::Result<bool> {
+        if self.non_interactive {
+            return Ok(default);
+        }
+        restore_cursor_on_interrupt();
+        dialoguer::Confirm::new()
+            .with_prompt(prompt)
+            .default(default)
+            .interact()
+            .context("failed to read confirmation")
     }
 
     #[instrument(level = "debug", skip(self))]
@@ -486,5 +542,190 @@ impl CliContext {
 
         // Load the configuration using the hierarchical configuration system
         load_config(&self.user_config_path(), project_dir, None::<Config>)
+    }
+}
+
+/// Leaves a terminal usable when a prompt is interrupted: dialoguer hides the
+/// cursor while it reads, and the default disposition for `SIGINT` would end
+/// the process with it still hidden.
+///
+/// Installed only around prompts, not at startup: it exits, which is right for
+/// a command sitting on a prompt but would cut short a command that runs its
+/// own shutdown (see [`signal::arm`]).
+fn restore_cursor_on_interrupt() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        if let Err(e) = ctrlc::set_handler(|| {
+            let _ = dialoguer::console::Term::stdout().show_cursor();
+            // Exit with standard SIGINT code (128 + 2)
+            std::process::exit(130);
+        }) {
+            tracing::warn!(err = ?e, "failed to set ctrl_c handler, an interrupted prompt may leave the cursor hidden");
+        }
+    });
+}
+
+/// Test helpers: a [CliContext] rooted in a temp dir, built without touching
+/// the real config dirs or the process cwd (which [CliContextBuilder::build] changes).
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    #[derive(Debug)]
+    struct TempDirs(PathBuf);
+
+    impl DirectoryStrategy for TempDirs {
+        fn home_dir(&self) -> &Path {
+            &self.0
+        }
+        fn config_dir(&self) -> PathBuf {
+            self.0.join("config")
+        }
+        fn data_dir(&self) -> PathBuf {
+            self.0.join("data")
+        }
+        fn cache_dir(&self) -> PathBuf {
+            self.0.join("cache")
+        }
+        fn state_dir(&self) -> Option<PathBuf> {
+            None
+        }
+        fn runtime_dir(&self) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    use std::{net::SocketAddr, time::Duration};
+
+    use anyhow::{Result, ensure};
+    use tokio::{
+        io::{AsyncReadExt as _, AsyncWriteExt as _},
+        net::TcpListener,
+        task::JoinHandle,
+        time::timeout,
+    };
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    /// One canned HTTP response. `content_length` may disagree with `body` to
+    /// simulate a truncated transfer.
+    pub(crate) struct Response {
+        pub status: u16,
+        pub body: Vec<u8>,
+        pub content_length: usize,
+    }
+
+    impl Response {
+        pub(crate) fn new(status: u16, body: impl Into<Vec<u8>>) -> Self {
+            let body = body.into();
+            Self {
+                status,
+                content_length: body.len(),
+                body,
+            }
+        }
+    }
+
+    /// The request line of one request the fixture answered.
+    pub(crate) struct Request {
+        pub target: String,
+        pub headers: http::HeaderMap,
+    }
+
+    /// A loopback HTTP/1.1 server that answers one connection per response, in
+    /// order, and records what it was asked.
+    pub(crate) struct HttpFixture {
+        pub address: SocketAddr,
+        task: Option<JoinHandle<Result<Vec<Request>>>>,
+    }
+
+    impl HttpFixture {
+        pub(crate) async fn start(responses: Vec<Response>) -> Result<Self> {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let address = listener.local_addr()?;
+            let task = tokio::spawn(async move {
+                let mut requests = Vec::new();
+                for response in responses {
+                    let (mut socket, _) = timeout(WAIT, listener.accept()).await??;
+                    // Drain the request headers before closing to avoid a TCP reset.
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        ensure!(request.len() < 64 * 1024, "request headers too large");
+                        request.push(timeout(WAIT, socket.read_u8()).await??);
+                    }
+                    let request = String::from_utf8(request)?;
+                    let mut lines = request.lines();
+                    let target = lines.next().context("missing request line")?.to_owned();
+                    let mut headers = http::HeaderMap::new();
+                    for line in lines.filter(|line| !line.is_empty()) {
+                        let (name, value) = line
+                            .split_once(':')
+                            .with_context(|| format!("invalid header: {line}"))?;
+                        headers.append(
+                            http::HeaderName::from_bytes(name.trim().as_bytes())?,
+                            http::HeaderValue::from_str(value.trim())?,
+                        );
+                    }
+                    requests.push(Request { target, headers });
+                    let Response {
+                        status,
+                        body,
+                        content_length,
+                    } = response;
+                    socket
+                        .write_all(
+                            format!(
+                                "HTTP/1.1 {status} Test\r\nContent-Length: {content_length}\r\nConnection: close\r\n\r\n"
+                            )
+                            .as_bytes(),
+                        )
+                        .await?;
+                    socket.write_all(&body).await?;
+                }
+                Ok(requests)
+            });
+            Ok(Self {
+                address,
+                task: Some(task),
+            })
+        }
+
+        /// Waits for every response to be served and returns the requests.
+        pub(crate) async fn finish(&mut self) -> Result<Vec<Request>> {
+            let task = self.task.take().context("fixture already finished")?;
+            timeout(WAIT, task).await??
+        }
+    }
+
+    impl Drop for HttpFixture {
+        fn drop(&mut self) {
+            if let Some(task) = &self.task {
+                task.abort();
+            }
+        }
+    }
+
+    /// A non-interactive context whose dirs and project live under `root`.
+    pub(crate) fn context(root: &Path) -> CliContext {
+        CliContext {
+            app_strategy: Arc::new(TempDirs(root.join(".meshx-test-dirs"))),
+            project_dir: root.to_path_buf(),
+            config: None,
+            non_interactive: true,
+            meters: wash_runtime::observability::MeterKind::Off,
+            original_working_dir: root.to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn request_confirmation_returns_the_default_when_non_interactive() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = context(temp.path());
+        assert!(ctx.is_non_interactive());
+        assert!(ctx.request_confirmation("proceed?", true).unwrap());
+        assert!(
+            !ctx.request_confirmation("run untrusted setup?", false)
+                .unwrap()
+        );
     }
 }

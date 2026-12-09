@@ -9,6 +9,11 @@ use tracing::{debug, info};
 use super::{CliCommand, CliContext, CommandOutput};
 
 const AUTH_SERVER: &str = "http://localhost:4001";
+// TODO: move the sign-in token out of the data directory, into the OS keyring
+// (falling back to the config directory where there is none). The data
+// directory should hold only disposable state, which is what `meshx config
+// cleanup` assumes. Existing installs need a migration: read the old file once,
+// store the token in the new place, then delete the file.
 const TOKEN_FILE: &str = "auth_token.json";
 
 #[derive(Debug, Clone, Args)]
