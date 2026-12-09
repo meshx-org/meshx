@@ -52,7 +52,6 @@ jiff = {workspace = true}
 oci-client = {workspace = true}
 meshx_client = {path = "./crates/meshx-client", default-features = false, features = ["rustls-tls"]}
 notify = {workspace = true}
-oneshot = {workspace = true}
 reqwest = {workspace = true, features = ["json", "rustls-tls"]}
 # The reqwest that oci-client uses, to recognise its errors when retrying WIT fetches
 reqwest-oci = {package = "reqwest", version = "0.13", default-features = false}
@@ -67,7 +66,6 @@ tempfile = {workspace = true}
 tokio = {workspace = true, features = ["full"]}
 toml = {workspace = true, features = ["display"]}
 tracing = {workspace = true, features = ["attributes"]}
-tracing-subscriber = {workspace = true, features = ["env-filter", "ansi", "time", "json"]}
 # `meshx host` continues the trace a controller sends in `traceparent`; the
 # exporters themselves are configured by wash-runtime's observability module.
 opentelemetry = {workspace = true}
@@ -127,8 +125,6 @@ figment = {version = "0.10", default-features = false}
 flate2 = {version = "1.1", default-features = false}
 hyper = {version = "1", default-features = false}
 notify = "8.2"
-oci = "0.1"
-oneshot = "0.1"
 reqwest = {version = "0.12", default-features = false, features = ["json", "rustls-tls"]}
 semver = {version = "1", default-features = false}
 serde = {version = "1", default-features = false}
@@ -140,7 +136,6 @@ tempfile = {version = "3.24", default-features = false}
 tokio = {version = "1.49", default-features = false, features = ["full"]}
 toml = {version = "0.8", default-features = false}
 tracing = {version = "0.1", default-features = false, features = ["attributes"]}
-tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter", "ansi", "time", "json"]}
 # Must match the versions wash-runtime 2.13 builds against, so the global
 # propagator it installs is the one meshx reads.
 opentelemetry = {version = "0.32", default-features = false, features = ["trace"]}
@@ -154,7 +149,6 @@ uuid = {version = "1.19", default-features = false}
 wash-runtime = {git = "https://github.com/wasmCloud/wasmCloud.git", tag = "v2.13.1"}
 wasm-pkg-client = {version = "0.16.1", default-features = false}
 wasm-pkg-core = {version = "0.16.1", default-features = false}
-wasmtime = {version = "48", default-features = false}
 wasmtime-wasi-http = {version = "48", default-features = false}
 # Same major as wasmtime, so the adapter's WASI ABI matches the runtime
 wasi-preview1-component-adapter-provider = {version = "48", default-features = false}

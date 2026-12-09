@@ -6,6 +6,10 @@ use wash_runtime::wit::WitInterface;
 pub(crate) type WorkloadKey = (String, String); // (namespace, name)
 
 #[derive(Debug, Deserialize)]
+#[allow(
+    dead_code,
+    reason = "parsed so a manifest must carry it; nothing reads it yet"
+)]
 pub struct ConfigFile {
     #[serde(rename = "apiVersion")]
     pub api_version: String,
@@ -15,12 +19,20 @@ pub struct ConfigFile {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(
+    dead_code,
+    reason = "parsed so a manifest must carry it; nothing reads it yet"
+)]
 pub struct Metadata {
     pub name: String,
     pub annotations: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(
+    dead_code,
+    reason = "parsed so a manifest must carry it; nothing reads it yet"
+)]
 pub struct Resource {
     #[serde(rename = "type")]
     pub resource_type: String,
