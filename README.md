@@ -99,8 +99,11 @@ Note: This quickstart requires the [Rust toolchain](https://www.rust-lang.org/to
 | `meshx deploy`     | Deploy a manifest to MeshX Cloud                                         |
 | `meshx dev`        | Start a development server for a Wasm component                          |
 | `meshx doctor`     | Check the health of your meshx installation and environment              |
+| `meshx inspect`    | Show a component's WIT imports and exports, from a file or OCI reference |
 | `meshx new`        | Create a new project from a template or git repository                   |
+| `meshx oci`        | Push or pull Wasm components to or from an OCI registry                  |
 | `meshx update`     | Update MeshX to the latest version                                       |
+| `meshx wit`        | Manage WIT dependencies                                                  |
 
 _Run `meshx --help` or `meshx <command> --help` for detailed usage information._
 

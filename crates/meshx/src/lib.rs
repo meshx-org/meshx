@@ -15,6 +15,8 @@ pub(crate) mod dev_router;
 pub(crate) mod dev_secrets;
 /// Development utilities for meshx
 pub(crate) mod dev_utils;
+/// Read the WIT a component imports and exports
+pub mod inspect;
 /// Create new meshx projects
 pub mod new;
 /// Types for meshx

@@ -108,12 +108,21 @@ enum MeshXCliCommand {
     /// Check the health of your meshx installation and environment
     #[clap(name = "doctor")]
     Doctor(meshx::cli::doctor::DoctorCommand),
+    /// Show the WIT (imports and exports) of a component, from a file or an OCI reference
+    #[clap(name = "inspect")]
+    Inspect(meshx::cli::inspect::InspectCommand),
     /// Create a new project from a template or git repository
     #[clap(name = "new")]
     New(meshx::cli::new::NewCommand),
+    /// Push or pull Wasm components to or from an OCI registry
+    #[clap(name = "oci")]
+    Oci(meshx::cli::oci::OciArgs),
     /// Update MeshX to the latest version
     #[clap(name = "update", alias = "upgrade")]
     Update(meshx::cli::update::UpdateCommand),
+    /// Manage WIT dependencies
+    #[clap(name = "wit")]
+    Wit(meshx::cli::wit::WitArgs),
 }
 
 impl CliCommand for MeshXCliCommand {
@@ -143,6 +152,9 @@ impl CliCommand for MeshXCliCommand {
             MeshXCliCommand::New(cmd) => cmd.handle(ctx).await,
             MeshXCliCommand::Doctor(cmd) => cmd.handle(ctx).await,
             MeshXCliCommand::Config(cmd) => cmd.handle(ctx).await,
+            MeshXCliCommand::Wit(cmd) => cmd.handle(ctx).await,
+            MeshXCliCommand::Inspect(cmd) => cmd.handle(ctx).await,
+            MeshXCliCommand::Oci(cmd) => cmd.handle(ctx).await,
         }
     }
 
@@ -157,6 +169,9 @@ impl CliCommand for MeshXCliCommand {
             MeshXCliCommand::New(cmd) => cmd.enable_pre_hook(),
             MeshXCliCommand::Doctor(cmd) => cmd.enable_pre_hook(),
             MeshXCliCommand::Config(cmd) => cmd.enable_pre_hook(),
+            MeshXCliCommand::Wit(cmd) => cmd.enable_pre_hook(),
+            MeshXCliCommand::Inspect(cmd) => cmd.enable_pre_hook(),
+            MeshXCliCommand::Oci(cmd) => cmd.enable_pre_hook(),
         }
     }
 
@@ -171,6 +186,9 @@ impl CliCommand for MeshXCliCommand {
             MeshXCliCommand::New(cmd) => cmd.enable_post_hook(),
             MeshXCliCommand::Doctor(cmd) => cmd.enable_post_hook(),
             MeshXCliCommand::Config(cmd) => cmd.enable_post_hook(),
+            MeshXCliCommand::Wit(cmd) => cmd.enable_post_hook(),
+            MeshXCliCommand::Inspect(cmd) => cmd.enable_post_hook(),
+            MeshXCliCommand::Oci(cmd) => cmd.enable_post_hook(),
         }
     }
 }

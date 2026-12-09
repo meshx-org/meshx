@@ -5,9 +5,12 @@ pub mod config;
 pub mod deploy;
 pub mod dev;
 pub mod doctor;
+pub mod inspect;
 pub mod new;
+pub mod oci;
 pub mod signal;
 pub mod update;
+pub mod wit;
 
 use etcetera::{
     AppStrategy, AppStrategyArgs,
