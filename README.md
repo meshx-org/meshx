@@ -17,7 +17,7 @@
 
 <div align="center">
 
-[![License](https://img.shields.io/github/license/meshx-org/meshx)](LICENSE)
+[![License](https://img.shields.io/github/license/meshx-org/meshx)](https://github.com/meshx-org/meshx/blob/main/LICENSE)
 [![Last Commit](https://img.shields.io/github/last-commit/meshx-org/meshx)](https://github.com/meshx-org/meshx)
 [![Maintenance Status](https://img.shields.io/badge/maintenance-actively--developed-brightgreen.svg)](https://github.com/meshx-org/meshx)
 [![Rust](https://img.shields.io/badge/rust-1.100+-orange.svg)](https://www.rust-lang.org)
@@ -160,7 +160,7 @@ meshx completion powershell > $env:UserProfile\\Documents\\WindowsPowerShell\\Sc
 ## Running a host
 
 `meshx host` runs a host whose workloads are started and stopped by a
-controller over vsock or a Unix socket:
+controller over vsock, a Unix socket or a Windows named pipe:
 
 ```bash
 meshx host --control vsock:5000
@@ -179,7 +179,7 @@ openapi-generator-cli generate -g rust -o crates/meshx-client -i openapi.yaml --
 - [WebAssembly Component Model](https://component-model.bytecodealliance.org/) - Learn about the component model
 - [WASI 0.2 (Preview 2)](https://github.com/WebAssembly/WASI/tree/wasi-0.2) - WebAssembly System Interface
 - [wasmCloud Documentation](https://wasmcloud.com/docs) - Learn about wasmCloud
-- [Contributing Guide](CONTRIBUTING.md) - How to contribute to this project
+- [Contributing Guide](https://github.com/meshx-org/meshx/blob/main/CONTRIBUTING.md) - How to contribute to this project
 
 ## Attribution
 
@@ -189,4 +189,4 @@ This project is a derived work of the [wasmCloud Shell (wash)](https://github.co
 
 Apache-2.0
 
-This project maintains the same Apache 2.0 license as the original wash project. See the [LICENSE](LICENSE) file for details.
+This project maintains the same Apache 2.0 license as the original wash project. See the [LICENSE](https://github.com/meshx-org/meshx/blob/main/LICENSE) file for details.

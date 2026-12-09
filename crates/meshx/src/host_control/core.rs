@@ -7,7 +7,8 @@
 //! field for field, so a workload means the same thing here as it does to
 //! `wash host`. Images are OCI references, pulled with the request's pull
 //! secret and pull policy; `local_resources` and host interfaces come from the
-//! request as sent. Generic over [`HostApi`], so tests drive it with a fake.
+//! request as sent. Generic over
+//! [`HostApi`](wash_runtime::host::HostApi), so tests drive it with a fake.
 
 use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;

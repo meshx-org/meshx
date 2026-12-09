@@ -27,6 +27,12 @@ resolver = "3"
 name = "meshx"
 path = "crates/meshx/src/lib.rs"
 
+[features]
+default = ["vsock"]
+# `meshx host --control vsock:<port>`: dial the hypervisor over AF_VSOCK from
+# inside a Linux VM. Without it, `vsock:` only works with MESHX_VSOCK_PATH set.
+vsock = ["dep:libc"]
+
 [[bin]]
 name = "meshx"
 path = "src/main.rs"
@@ -95,7 +101,7 @@ wash-runtime = {workspace = true, features = ["wasi-webgpu"]}
 # Locking the WIT package cache
 [target.'cfg(target_os = "linux")'.dependencies]
 # AF_VSOCK for `meshx host --control vsock:<port>` inside a VM.
-libc = {workspace = true}
+libc = {workspace = true, optional = true}
 
 [target.'cfg(unix)'.dependencies]
 rustix = {workspace = true, features = ["fs"]}
