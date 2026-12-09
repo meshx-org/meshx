@@ -225,13 +225,17 @@ pub(crate) mod fake_host {
         /// Workload names whose start reports the Error state
         pub fail_with_state: Mutex<HashSet<String>>,
         /// Whether the host was built with an identity issuer.
+        #[cfg(unix)]
         pub identity_issuer: bool,
         /// (workload id, identity ref) of each start that carried a grant.
+        #[cfg(unix)]
         pub granted: Mutex<Vec<(String, Option<String>)>>,
         /// (workload id, identity ref) of each lease renewal.
+        #[cfg(unix)]
         pub renewed: Mutex<Vec<(String, Option<String>)>>,
     }
 
+    #[cfg(unix)]
     impl crate::host_control::identity::IdentityHost for FakeHost {
         fn has_identity_issuer(&self) -> bool {
             self.identity_issuer

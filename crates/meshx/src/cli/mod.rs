@@ -5,6 +5,7 @@ pub mod config;
 pub mod deploy;
 pub mod dev;
 pub mod doctor;
+#[cfg(unix)]
 pub mod host;
 pub mod inspect;
 pub mod new;

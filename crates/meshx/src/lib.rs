@@ -15,7 +15,9 @@ pub(crate) mod dev_router;
 pub(crate) mod dev_secrets;
 /// Development utilities for meshx
 pub(crate) mod dev_utils;
-/// `meshx host`'s control channel: transports, envelope and control core
+/// `meshx host`'s control channel: transports, envelope and control core.
+/// Unix only: it talks over Unix sockets and vsock.
+#[cfg(unix)]
 pub mod host_control;
 /// Read the WIT a component imports and exports
 pub mod inspect;
