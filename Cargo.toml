@@ -36,8 +36,8 @@ maintenance = {status = "actively-developed"}
 
 [dependencies]
 anyhow = {workspace = true}
+async-trait = {workspace = true}
 fiber-authz-cedar = {workspace = true}
-fiber-data = {workspace = true}
 clap = {workspace = true, features = ["derive", "env", "help", "color", "suggestions", "wrap_help", "cargo", "string"]}
 clap-markdown = {workspace = true}
 clap_complete = {workspace = true}
@@ -46,12 +46,17 @@ dialoguer = {workspace = true, features = ["editor", "password", "zeroize", "fuz
 etcetera = {workspace = true}
 figment = {workspace = true, features = ["json", "env", "yaml", "toml"]}
 flate2 = {workspace = true}
-http-server = {workspace = true}
+fastrand = {workspace = true}
+hyper = {workspace = true}
+jiff = {workspace = true}
+oci-client = {workspace = true}
 meshx_client = {path = "./crates/meshx-client", default-features = false, features = ["rustls-tls"]}
 notify = {workspace = true}
-oneshot = {workspace = true}
 reqwest = {workspace = true, features = ["json", "rustls-tls"]}
+# The reqwest that oci-client uses, to recognise its errors when retrying WIT fetches
+reqwest-oci = {package = "reqwest", version = "0.13", default-features = false}
 semver = {workspace = true}
+sha2 = {workspace = true}
 serde = {workspace = true, features = ["derive"]}
 serde_json = {workspace = true, features = ["std"]}
 serde_yaml = {workspace = true}
@@ -59,19 +64,52 @@ serde_yaml_ng = {workspace = true}
 tar = {workspace = true}
 tempfile = {workspace = true}
 tokio = {workspace = true, features = ["full"]}
+toml = {workspace = true, features = ["display"]}
 tracing = {workspace = true, features = ["attributes"]}
-tracing-subscriber = {workspace = true, features = ["env-filter", "ansi", "time", "json"]}
+# `meshx host` continues the trace a controller sends in `traceparent`; the
+# exporters themselves are configured by wash-runtime's observability module.
+opentelemetry = {workspace = true}
+tracing-opentelemetry = {workspace = true}
+# `meshx host` control channel: length-delimited protobuf frames carrying
+# wash-runtime's own `wasmcloud.runtime.v2` messages.
+futures = {workspace = true}
+prost = {workspace = true}
+tokio-util = {workspace = true}
 url = {workspace = true}
 uuid = {workspace = true}
-wash-runtime = {workspace = true, features = ["washlet", "oci", "wasi-config", "wasi-logging", "wasi-blobstore", "wasi-keyvalue"]}
+wash-runtime = {workspace = true, features = ["washlet", "oci", "wasi-config", "wasi-logging", "wasi-blobstore", "wasi-keyvalue", "wasi-otel"]}
 wasm-pkg-client = {workspace = true}
+wasmtime-wasi-http = {workspace = true}
+wasm-metadata = {workspace = true, features = ["oci"]}
 wasm-pkg-core = {workspace = true}
+wasi-preview1-component-adapter-provider = {workspace = true}
+rustls-pki-types = {workspace = true}
 which = {workspace = true}
+wit-component = {workspace = true}
 
 # Enable WebGPU support on non-Windows platforms
 # WebGPU is disabled on Windows due to dependency version conflicts with the windows crate
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 wash-runtime = {workspace = true, features = ["wasi-webgpu"]}
+
+# Locking the WIT package cache
+[target.'cfg(target_os = "linux")'.dependencies]
+# AF_VSOCK for `meshx host --control vsock:<port>` inside a VM.
+libc = {workspace = true}
+
+[target.'cfg(unix)'.dependencies]
+rustix = {workspace = true, features = ["fs"]}
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"]}
+
+[dev-dependencies]
+bytes = {workspace = true}
+rcgen = {workspace = true, features = ["crypto", "aws_lc_rs", "pem", "x509-parser"]}
+tokio-rustls = {workspace = true}
+wat = {workspace = true, features = ["component-model"]}
+futures = {workspace = true}
+http = {workspace = true}
 
 [workspace.dependencies]
 anyhow = {version = "1", default-features = false}
@@ -83,13 +121,10 @@ ctrlc = {version = "3.4", default-features = false}
 dialoguer = {version = "0.11", default-features = false, features = ["editor", "password", "zeroize", "fuzzy-select", "fuzzy-matcher"]}
 etcetera = {version = "0.10", default-features = false}
 fiber-authz-cedar = {git = "https://github.com/meshx-org/fiber.git", branch = "main"}
-fiber-data = {git = "https://github.com/meshx-org/fiber.git", branch = "main"}
 figment = {version = "0.10", default-features = false}
 flate2 = {version = "1.1", default-features = false}
-http-server = {git = "https://github.com/meshx-org/fiber.git", branch = "main"}
+hyper = {version = "1", default-features = false}
 notify = "8.2"
-oci = "0.1"
-oneshot = "0.1"
 reqwest = {version = "0.12", default-features = false, features = ["json", "rustls-tls"]}
 semver = {version = "1", default-features = false}
 serde = {version = "1", default-features = false}
@@ -99,15 +134,40 @@ serde_yaml_ng = {version = "0.9", default-features = false}
 tar = {version = "0.4", default-features = false}
 tempfile = {version = "3.24", default-features = false}
 tokio = {version = "1.49", default-features = false, features = ["full"]}
+toml = {version = "0.8", default-features = false}
 tracing = {version = "0.1", default-features = false, features = ["attributes"]}
-tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter", "ansi", "time", "json"]}
+# Must match the versions wash-runtime 2.13 builds against, so the global
+# propagator it installs is the one meshx reads.
+opentelemetry = {version = "0.32", default-features = false, features = ["trace"]}
+tracing-opentelemetry = {version = "0.33", default-features = false}
+# Same prost as wash-runtime 2.13, whose generated types the envelope embeds.
+prost = {version = "0.14", default-features = false, features = ["derive", "std"]}
+tokio-util = {version = "0.7", default-features = false, features = ["codec"]}
+libc = {version = "0.2", default-features = false}
 url = {version = "2.5", default-features = false}
 uuid = {version = "1.19", default-features = false}
-wash-runtime = {git = "https://github.com/wasmCloud/wash.git", branch = "main"}
-wasm-pkg-client = {version = "0.13", default-features = false}
-wasm-pkg-core = {version = "0.13", default-features = false}
-wasmtime = {version = "38", default-features = false}
+wash-runtime = {git = "https://github.com/wasmCloud/wasmCloud.git", tag = "v2.13.1"}
+wasm-pkg-client = {version = "0.16.1", default-features = false}
+wasm-pkg-core = {version = "0.16.1", default-features = false}
+wasmtime-wasi-http = {version = "48", default-features = false}
+# Same major as wasmtime, so the adapter's WASI ABI matches the runtime
+wasi-preview1-component-adapter-provider = {version = "48", default-features = false}
 which = {version = "8", default-features = false, features = ["real-sys"]}
+bytes = {version = "1", default-features = false}
+fastrand = {version = "2", default-features = false, features = ["std"]}
+futures = {version = "0.3", default-features = false, features = ["std", "async-await"]}
+http = {version = "1", default-features = false}
+jiff = {version = "0.2", default-features = false, features = ["std"]}
+oci-client = {version = "0.17", default-features = false, features = ["rustls-tls"]}
+rcgen = {version = "0.14.7", default-features = false}
+rustix = {version = "1", default-features = false}
+tokio-rustls = {version = "0.26", default-features = false}
+rustls-pki-types = {version = "1.16", features = ["std"]}
+sha2 = {version = "0.10", default-features = false}
+windows-sys = {version = "0.61", default-features = false}
+wit-component = {version = "0.263", default-features = false}
+wasm-metadata = {version = "0.263", default-features = false}
+wat = {version = "1.263", default-features = false}
 
 [workspace.metadata.cargo-machete]
 ignored = [

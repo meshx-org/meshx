@@ -67,7 +67,7 @@ Note: This quickstart requires the [Rust toolchain](https://www.rust-lang.org/to
 2. **Create a new component:**
 
    ```bash
-   meshx new https://github.com/wasmCloud/wash.git --subfolder examples/http-hello-world
+   meshx new https://github.com/wasmCloud/wasmCloud.git --subfolder templates/http-hello-world
    ```
 
 3. **Build your component:**
@@ -90,16 +90,21 @@ Note: This quickstart requires the [Rust toolchain](https://www.rust-lang.org/to
 
 ## Commands
 
-| Command            | Description                                                    |
-| ------------------ | -------------------------------------------------------------- |
-| `meshx auth`       | Authenticate with MeshX ID                                     |
-| `meshx config`     | View and manage meshx configuration                             |
-| `meshx completion` | Generate shell completions                                     |
-| `meshx dev`        | Start a development server for a Wasm component                |
-| `meshx deploy`     | Deploy a manifest to MeshX Cloud                               |
-| `meshx doctor`     | Check the health of your meshx installation and environment      |
-| `meshx new`        | Create a new project from a template or git repository         |
-| `meshx update`     | Update MeshX to the latest version                             |
+| Command            | Description                                                 |
+| ------------------ | ----------------------------------------------------------- |
+| `meshx auth`       | Authenticate with MeshX ID                                  |
+| `meshx build`      | Build a Wasm component                                      |
+| `meshx completion` | Generate shell completions                                  |
+| `meshx config`     | View and manage meshx configuration                         |
+| `meshx deploy`     | Deploy a manifest to MeshX Cloud                            |
+| `meshx dev`        | Start a development server for a Wasm component             |
+| `meshx doctor`     | Check the health of your meshx installation and environment |
+| `meshx host`       | Run a host that takes workloads from a controller           |
+| `meshx inspect`    | Show a component's WIT imports and exports                  |
+| `meshx new`        | Create a new project from a template or git repository      |
+| `meshx oci`        | Push or pull Wasm components to or from an OCI registry     |
+| `meshx update`     | Update MeshX to the latest version                          |
+| `meshx wit`        | Manage WIT dependencies                                     |
 
 _Run `meshx --help` or `meshx <command> --help` for detailed usage information._
 
@@ -151,6 +156,17 @@ system settings.
 ```shell
 meshx completion powershell > $env:UserProfile\\Documents\\WindowsPowerShell\\Scripts\\meshx.ps1
 ```
+
+## Running a host
+
+`meshx host` runs a host whose workloads are started and stopped by a
+controller over vsock or a Unix socket:
+
+```bash
+meshx host --control vsock:5000
+```
+
+See `meshx host --help` for the transports and runtime flags.
 
 ## Regenerate Cloud OpenAPI
 
