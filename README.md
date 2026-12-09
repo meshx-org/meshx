@@ -177,7 +177,7 @@ openapi-generator-cli generate -g rust -o crates/meshx-client -i openapi.yaml --
 ## Documentation
 
 - [WebAssembly Component Model](https://component-model.bytecodealliance.org/) - Learn about the component model
-- [WASI Preview 2](https://github.com/WebAssembly/WASI/tree/main/preview2) - WebAssembly System Interface
+- [WASI 0.2 (Preview 2)](https://github.com/WebAssembly/WASI/tree/wasi-0.2) - WebAssembly System Interface
 - [wasmCloud Documentation](https://wasmcloud.com/docs) - Learn about wasmCloud
 - [Contributing Guide](CONTRIBUTING.md) - How to contribute to this project
 
