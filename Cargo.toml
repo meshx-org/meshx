@@ -19,9 +19,9 @@ package.authors = ["The MeshX Team"]
 package.edition = "2024"
 package.license = "Apache-2.0"
 package.repository = "https://github.com/meshx-org/meshx"
-package.rust-version = "1.92.0"
+package.rust-version = "1.100.0"
 package.version = "0.1.0"
-resolver = "2"
+resolver = "3"
 
 [lib]
 name = "meshx"
@@ -193,3 +193,9 @@ pkg-url = "{ repo }/releases/download/{name}-v{version}/meshx-{ target }{ binary
 codegen-units = 1
 lto = true
 opt-level = 3
+
+# Canary images: optimized, without the release profile's slow full LTO.
+[profile.canary]
+inherits = "release"
+codegen-units = 16
+lto = false

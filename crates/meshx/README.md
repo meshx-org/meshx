@@ -20,7 +20,7 @@
 [![License](https://img.shields.io/github/license/meshx-org/meshx)](https://github.com/meshx-org/meshx/blob/main/LICENSE)
 [![Last Commit](https://img.shields.io/github/last-commit/meshx-org/meshx)](https://github.com/meshx-org/meshx)
 [![Maintenance Status](https://img.shields.io/badge/maintenance-actively--developed-brightgreen.svg)](https://github.com/meshx-org/meshx)
-[![Rust](https://img.shields.io/badge/rust-1.70+-orange.svg)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/rust-1.100+-orange.svg)](https://www.rust-lang.org)
 [![Cargo](https://img.shields.io/badge/cargo-latest-blue.svg)](https://crates.io)
 </div>
 
