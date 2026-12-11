@@ -28,12 +28,12 @@ interface types {
   type json = string;
 
   /// A resource as the manifest declares it.
-  record declaration {
+  record resource-declaration {
     /// Opaque and unique across the platform's organisations and
     /// environments: compare it, never parse it. Every manifest that declares
     /// the same type, class and id in one environment gets the same uid.
     uid: string,
-    resource-type: string,
+    %type: string,
     /// `default` when the manifest gives none.
     class: string,
     /// Set when manifests share the resource.
@@ -51,7 +51,7 @@ interface types {
     name: string,
     /// The manifest's `type`, or the one the platform inferred from the
     /// components' exports (see `capabilities.accepts-exports`).
-    workload-type: string,
+    %type: string,
     /// `default` when the manifest gives none.
     class: string,
   }
@@ -117,7 +117,7 @@ interface types {
   }
 
   record resource-request {
-    declaration: declaration,
+    declaration: resource-declaration,
     /// Every workload, in every manifest, that uses the resource. A shared
     /// resource is provisioned once, with all its consumers.
     consumers: list<consumer>,
@@ -159,7 +159,7 @@ interface types {
 
   /// What was provisioned, without the parts that only `provision` needs.
   variant identity {
-    %resource(declaration),
+    %resource(resource-declaration),
     workload(workload-declaration),
   }
 
