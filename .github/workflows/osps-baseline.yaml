@@ -7,7 +7,8 @@
 # Some controls read repository settings, such as branch protection, which
 # the workflow's GITHUB_TOKEN can't see. Those need a read-only GitHub App
 # token: create an app owned by the organization with read access to
-# Administration, Contents and Metadata, install it on this repository, then
+# Actions, Administration, Contents, Metadata and Security events, install it
+# on this repository, then
 # set the OSPS_APP_CLIENT_ID variable and the OSPS_APP_PRIVATE_KEY secret. Until
 # then the scan runs with GITHUB_TOKEN and reports those controls as
 # needing review.
@@ -48,9 +49,11 @@ jobs:
           # Scoped to this repository and to read access, whatever the app
           # itself is allowed.
           repositories: ${{ github.event.repository.name }}
+          permission-actions: read
           permission-administration: read
           permission-contents: read
           permission-metadata: read
+          permission-security-events: read
 
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
