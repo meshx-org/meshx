@@ -15,7 +15,9 @@
 /// - a binding for each workload that consumes a resource;
 /// - artifacts for the target to apply;
 /// - secrets for the target to store;
-/// - state, which the platform passes back on the next call.
+/// - state, which the platform passes back on the next call;
+/// - the shared items the subject uses, such as a database cluster, which
+///   the platform tracks and deprovisions once no subject uses them.
 ///
 /// The platform does not interpret workload or resource types. The meaning
 /// of a type such as `app`, `service`, `records` or `http-server` is defined
@@ -30,14 +32,14 @@ package meshx:driver@0.1.0;
 interface types {
   /// A JSON document, encoded as UTF-8 text.
   ///
-  /// Params, config, metadata and state have no shape common to all drivers.
+  /// Params, inputs, metadata and state have no shape common to all drivers.
   /// Each driver publishes the shapes it accepts as JSON Schemas in its
   /// `capabilities`.
   type json = string;
 
   /// A resource, as declared in a manifest.
   record resource-declaration {
-    /// An identifier that is unique across the platform's organisations and
+    /// An identifier that is unique across the platform's organizations and
     /// environments.
     ///
     /// The identifier is opaque: a driver MUST compare it and MUST NOT parse
@@ -55,12 +57,13 @@ interface types {
 
   /// A workload, as declared in a manifest.
   record workload-declaration {
-    /// An identifier that is unique across the platform's organisations and
+    /// An identifier that is unique across the platform's organizations and
     /// environments. It is opaque, like `resource-declaration.uid`.
     uid: string,
-    /// The `metadata.name` of the manifest that declares the workload.
-    manifest: string,
-    /// The workload's name in that manifest.
+    /// The application that declares the workload: its manifest's
+    /// `metadata.name`.
+    application: string,
+    /// The workload's name in the application's manifest.
     name: string,
     /// The workload type: the manifest's `type` or, if the manifest omits it,
     /// the type that the platform inferred from the components' exports. See
@@ -83,9 +86,10 @@ interface types {
 
   /// A workload that uses a resource.
   record consumer {
-    /// The `metadata.name` of the manifest that declares the workload.
-    manifest: string,
-    /// The workload's name in that manifest.
+    /// The application that declares the workload: its manifest's
+    /// `metadata.name`.
+    application: string,
+    /// The workload's name in the application's manifest.
     workload: string,
     /// The name under which that manifest declares the resource.
     name: string,
@@ -128,18 +132,22 @@ interface types {
     exports: list<world-item>,
   }
 
-  /// The deployment that a manifest is rendered for.
-  record deploy-context {
+  /// The deployment that an application's manifest is rendered for.
+  record deployment-context {
     /// The target's name: `local`, `kubernetes`, or a name that a platform
     /// defines.
     ///
     /// A driver MUST return `driver-error::unsupported-target` for a target
     /// it does not support.
     target: string,
-    /// The organisation that the manifest is deployed in, if any.
-    organisation: option<string>,
-    /// The environment that the manifest is deployed to, if any.
+    /// The organization that the application is deployed in, if any.
+    organization: option<string>,
+    /// The environment that the application is deployed to, if any.
     environment: option<string>,
+    /// The environment's type, such as `production` or `development`, if
+    /// the target has environment types. A driver may size what it creates
+    /// by it.
+    environment-type: option<string>,
     /// The deployment's labels, as key-value pairs.
     labels: list<tuple<string, string>>,
   }
@@ -193,6 +201,25 @@ interface types {
     files: option<string>,
   }
 
+  /// Something that a driver shares between the subjects it provisions in
+  /// one environment, such as a database cluster that several `records`
+  /// resources live in.
+  ///
+  /// A shared item is not a resource: no manifest declares it. The platform
+  /// records which subjects use which items, and deprovisions an item once no
+  /// subject uses it.
+  record shared-item {
+    /// The item's key, unique per driver and environment.
+    ///
+    /// A driver MUST derive the key from the deployment context and its
+    /// inputs alone, such as `cluster/eu-1`, so that it can find the item
+    /// again without `state`.
+    key: string,
+    /// The driver's data about the item. Like a subject's `state`, this is a
+    /// cache, not a record.
+    state: json,
+  }
+
   /// The resource or workload that a `provision` call is for.
   variant subject {
     /// A resource.
@@ -201,13 +228,15 @@ interface types {
     workload(workload-request),
   }
 
-  /// A resource or workload that was provisioned earlier, identified by its
-  /// declaration alone.
+  /// A resource, workload or shared item that was provisioned earlier,
+  /// without the parts that only `provision` needs.
   variant identity {
     /// A resource.
     %resource(resource-declaration),
     /// A workload.
     workload(workload-declaration),
+    /// A shared item.
+    shared(shared-item),
   }
 
   /// The arguments to `driver.provision`.
@@ -215,13 +244,14 @@ interface types {
     /// The resource or workload to provision.
     subject: subject,
     /// The deployment that the manifest is rendered for.
-    context: deploy-context,
-    /// The platform's configuration for this driver.
+    context: deployment-context,
+    /// The inputs that an operator set for this driver, such as a region, a
+    /// cluster or a size.
     ///
-    /// An operator sets this where the driver is deployed, for example a
-    /// region, a cluster or a size. It is never part of a manifest. Its shape
-    /// is defined by `capabilities.config-schema`.
-    config: json,
+    /// Inputs belong to the platform and are never part of a manifest. The
+    /// same driver can run with different inputs, chosen by the platform's
+    /// rules. Their shape is defined by `capabilities.inputs-schema`.
+    inputs: json,
     /// The `state` that this driver returned for the same subject on the
     /// previous call, if any.
     ///
@@ -229,50 +259,48 @@ interface types {
     /// created earlier by the subject's uid, so that a crash between creating
     /// something and the platform saving `state` never creates it twice.
     state: option<json>,
-    /// The `shared-state` that this driver last returned in this
-    /// environment, if any.
+    /// Every shared item that this driver has in this environment, so that
+    /// the subject can use one that exists rather than create another.
     ///
-    /// Shared state is common to every subject that the driver provisions in
-    /// the environment, for example one database cluster that several
-    /// `records` resources live in. The platform makes at most one call at a
-    /// time per driver and environment, so updates to shared state never
-    /// race.
-    shared-state: option<json>,
+    /// The platform makes at most one call at a time per driver and
+    /// environment, so no two calls change shared items at once.
+    shared: list<shared-item>,
   }
 
   /// The arguments to `driver.deprovision`.
   ///
-  /// The platform deprovisions a resource when it has no consumers left, and
-  /// a workload when it is removed from its manifest.
+  /// The platform deprovisions a resource when it has no consumers left, a
+  /// workload when it is removed from its manifest, and a shared item when no
+  /// subject uses it.
   record deprovision-request {
-    /// The resource or workload to deprovision.
+    /// The resource, workload or shared item to deprovision.
     subject: identity,
     /// The deployment that the subject was provisioned for.
-    context: deploy-context,
-    /// The platform's configuration for this driver, as in
-    /// `provision-request.config`.
-    config: json,
+    context: deployment-context,
+    /// The inputs that an operator set for this driver, as in
+    /// `provision-request.inputs`.
+    inputs: json,
     /// The `state` that this driver last returned for the subject, if any.
     state: option<json>,
-    /// The `shared-state` that this driver last returned in this
-    /// environment, if any.
-    shared-state: option<json>,
+    /// The shared items that the subject uses. This is empty when the
+    /// subject is itself a shared item.
+    shared: list<shared-item>,
   }
 
   /// The arguments to `driver.health`.
   record health-request {
-    /// The resource or workload to check.
+    /// The resource, workload or shared item to check.
     subject: identity,
     /// The deployment that the subject was provisioned for.
-    context: deploy-context,
-    /// The platform's configuration for this driver, as in
-    /// `provision-request.config`.
-    config: json,
+    context: deployment-context,
+    /// The inputs that an operator set for this driver, as in
+    /// `provision-request.inputs`.
+    inputs: json,
     /// The `state` that this driver last returned for the subject, if any.
     state: option<json>,
-    /// The `shared-state` that this driver last returned in this
-    /// environment, if any.
-    shared-state: option<json>,
+    /// The shared items that the subject uses. This is empty when the
+    /// subject is itself a shared item.
+    shared: list<shared-item>,
   }
 
   /// A value that a manifest can read as `${resources.<name>.<output>}`.
@@ -291,9 +319,9 @@ interface types {
   /// The platform adds each binding as an entry to the consuming workload's
   /// `hostInterfaces`.
   record binding {
-    /// The `metadata.name` of the consumer's manifest.
-    manifest: string,
-    /// The consuming workload's name in that manifest.
+    /// The consumer's application: its manifest's `metadata.name`.
+    application: string,
+    /// The consuming workload's name in the application's manifest.
     workload: string,
     /// The consumer's import or export label that this entry serves.
     label: string,
@@ -368,13 +396,12 @@ interface types {
     content: list<u8>,
   }
 
-  /// Whether a `provision` call has finished.
+  /// Whether a `provision` or `deprovision` call has finished its work.
   variant status {
-    /// The subject is provisioned.
+    /// The work is done.
     ready,
-    /// The subject is not provisioned yet. The platform calls `provision`
-    /// again after this many milliseconds, with the state that this result
-    /// returns.
+    /// The work is not done yet. The platform makes the same call again
+    /// after this many milliseconds.
     pending(u32),
   }
 
@@ -399,7 +426,7 @@ interface types {
     /// The message's severity.
     level: level,
     /// The field that the message is about, if any: a JSON pointer into
-    /// `params`, `config`, `metadata` or a consumer's binding `config`, such
+    /// `params`, `inputs`, `metadata` or a consumer's binding `config`, such
     /// as `/size`.
     field: option<string>,
     /// The message text, for a person to read.
@@ -422,10 +449,22 @@ interface types {
     /// State for the platform to pass back on the next call for this
     /// subject.
     state: option<json>,
-    /// The new shared state for this driver in this environment. If this is
-    /// `none`, the shared state is left unchanged.
-    shared-state: option<json>,
+    /// The shared items that the subject uses, with their current state.
+    ///
+    /// The platform stores each item's state and replaces the subject's list
+    /// of items with this one. An item that the subject used before and this
+    /// list leaves out is no longer used by the subject.
+    shared: list<shared-item>,
     /// Findings about the manifest.
+    messages: list<message>,
+  }
+
+  /// The result of a successful `deprovision` call.
+  record deprovision-result {
+    /// Whether removal has finished.
+    status: status,
+    /// Findings for whoever removed the subject, such as data kept because
+    /// of a retention setting.
     messages: list<message>,
   }
 
@@ -449,7 +488,7 @@ interface types {
 
   /// A field that is missing, unknown or invalid.
   record problem {
-    /// A JSON pointer to the field in `params`, `config`, `metadata` or a
+    /// A JSON pointer to the field in `params`, `inputs`, `metadata` or a
     /// consumer's binding `config`, such as `/size`.
     field: string,
     /// What is wrong with the field, for a person to read.
@@ -461,9 +500,9 @@ interface types {
   /// Each case is a class of failure, so that the platform can decide what
   /// to do without parsing a message:
   ///
-  /// - `unsupported-target`, `invalid-params`, `invalid-config`,
+  /// - `unsupported-target`, `invalid-params`, `invalid-inputs`,
   ///   `unsupported-component`, `conflict` and `denied` need a change to the
-  ///   manifest, the driver's configuration or the platform's grant.
+  ///   manifest, the driver's inputs or the platform's grant.
   ///   Retrying does not help.
   /// - `unavailable` and `throttled` are transient, and a retry may succeed.
   /// - `failed` is any other failure, and is reported as it is.
@@ -478,8 +517,8 @@ interface types {
     unsupported-target(string),
     /// The manifest's params, its metadata, or a binding's config is invalid.
     invalid-params(list<problem>),
-    /// The platform's configuration for this driver is invalid.
-    invalid-config(list<problem>),
+    /// The inputs that an operator set for this driver are invalid.
+    invalid-inputs(list<problem>),
     /// A component imports an interface that the target cannot provide, such
     /// as one missing from the shell that the app is installed into.
     unsupported-component(string),
@@ -554,8 +593,8 @@ interface types {
     provides: list<string>,
     /// The JSON Schema of a resource's `params`.
     params-schema: json,
-    /// The JSON Schema of the platform's configuration for this driver.
-    config-schema: json,
+    /// The JSON Schema of the driver's inputs.
+    inputs-schema: json,
     /// The JSON Schema of the `metadata` fields that the driver reads, such
     /// as an app's `label`, `icon` and `accent`, if it reads any.
     ///
@@ -576,7 +615,7 @@ interface types {
 
 /// The interface that every driver exports.
 interface driver {
-  use types.{capabilities, provision-request, provision-result, deprovision-request, health-request, health-state, driver-error};
+  use types.{capabilities, provision-request, provision-result, deprovision-request, deprovision-result, health-request, health-state, driver-error};
 
   /// Return the driver's capabilities.
   ///
@@ -593,13 +632,16 @@ interface driver {
   /// and MUST NOT create a second one.
   provision: async func(request: provision-request) -> result<provision-result, driver-error>;
 
-  /// Remove what `provision` created for a subject.
+  /// Remove what `provision` created for a subject, or a shared item that no
+  /// subject uses any more.
   ///
-  /// The platform deletes the artifacts that it applied itself. A driver
-  /// that created nothing returns `ok`.
-  deprovision: async func(request: deprovision-request) -> result<_, driver-error>;
+  /// The platform deletes the artifacts that it applied itself. It calls
+  /// this again after a result whose status is `pending`, and after a
+  /// failure, so a driver MUST succeed if what it would remove is already
+  /// gone. A driver that created nothing returns a `ready` result.
+  deprovision: async func(request: deprovision-request) -> result<deprovision-result, driver-error>;
 
-  /// Report the health of a provisioned subject.
+  /// Report the health of a provisioned subject or shared item.
   ///
   /// The platform polls this once a subject is provisioned, to order
   /// readiness and to show the subject's health. A render driver returns
@@ -649,7 +691,7 @@ world render-driver {
 /// that it can reach through `wasi:http/client` are granted by the platform,
 /// not chosen by the driver. It reads its own credentials through labeled
 /// `wasmcloud:secrets/secret` imports, which the platform binds from the
-/// driver's configuration.
+/// driver's inputs.
 world provision-driver {
   include render-driver;
   import wasi:http/client@0.3.0;
