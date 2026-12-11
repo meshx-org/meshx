@@ -28,6 +28,10 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
+# Read-only by default. Jobs that publish declare the write access they need.
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -98,7 +102,7 @@ jobs:
   canary:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/docker-build-push.yaml
     secrets: inherit
@@ -115,7 +119,7 @@ jobs:
   docker-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/meshx-v')
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/docker-build-push.yaml
     secrets: inherit
@@ -125,14 +129,12 @@ jobs:
       tags: |
         type=match,pattern=meshx-v(.*),group=1
 
- 
-
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/meshx-v')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
-      contents: write
+      contents: read
     strategy:
       matrix:
         include:

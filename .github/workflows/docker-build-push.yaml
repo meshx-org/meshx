@@ -46,6 +46,11 @@ on:
         description: "Image digest of the container that was built without the sha256: prefix"
         value: ${{ jobs.build.outputs.artifact_prefix }}
 
+# Read-only by default. The jobs below only add pushing to ghcr.io; a caller
+# must grant at least what they ask for.
+permissions:
+  contents: read
+
 env:
   REGISTRY: ghcr.io
 
@@ -61,7 +66,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
       packages: write
     outputs:
       image_digest: ${{ steps.build.outputs.digest }}
@@ -123,7 +128,7 @@ jobs:
     if: ${{ inputs.push }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       packages: write
     needs:
       - build
