@@ -46,6 +46,11 @@ on:
         description: "Image digest of the container that was built without the sha256: prefix"
         value: ${{ jobs.build.outputs.artifact_prefix }}
 
+# Read-only by default. The jobs below only add pushing to ghcr.io; a caller
+# must grant at least what they ask for.
+permissions:
+  contents: read
+
 env:
   REGISTRY: ghcr.io
 
@@ -61,13 +66,15 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
       packages: write
     outputs:
       image_digest: ${{ steps.build.outputs.digest }}
       artifact_prefix: ${{ steps.meta.outputs.artifact_prefix }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
       - name: Login to ghcr.io
         uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
         with:
@@ -77,20 +84,22 @@ jobs:
 
       - name: Meta
         id: meta
+        env:
+          IMAGE: ${{ inputs.image }}
         run: |
           # Create a prefix for the artifact name by taking the image name, removing any registry and replacing / and : with _
-          ARTIFACT_PREFIX=$(echo "${{ inputs.image }}" | sed 's/.*\///; s/[\/:]/_/g')
+          ARTIFACT_PREFIX=$(echo "${IMAGE}" | sed 's/.*\///; s/[\/:]/_/g')
           echo "artifact_prefix=${ARTIFACT_PREFIX}" >> "${GITHUB_OUTPUT}"
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Build and push by digest
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           file: ${{ inputs.file }}
           context: ${{ inputs.working-directory }}
@@ -106,10 +115,11 @@ jobs:
 
       - name: Export digest
         id: export
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: | #shell
-          mkdir -p "${{ runner.temp }}/digests"
-          digest="${{ steps.build.outputs.digest }}"
-          touch "${{ runner.temp }}/digests/${digest#sha256:}"
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
 
       - name: Upload digest
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
@@ -123,12 +133,14 @@ jobs:
     if: ${{ inputs.push }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       packages: write
     needs:
       - build
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
       - name: Download digests
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
@@ -144,22 +156,27 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Docker meta
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ${{ inputs.image }}
           tags: ${{ inputs.tags }}
 
       - name: Create manifest list and push
         working-directory: ${{ runner.temp }}/digests
+        env:
+          IMAGE: ${{ inputs.image }}
         run: |
           # shellcheck disable=SC2046
           docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf '${{ inputs.image }}@sha256:%s ' *)
+            $(printf "${IMAGE}@sha256:%s " *)
 
       - name: Inspect image
+        env:
+          IMAGE: ${{ inputs.image }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          docker buildx imagetools inspect ${{ inputs.image }}:${{ steps.meta.outputs.version }}
+          docker buildx imagetools inspect "${IMAGE}:${VERSION}"

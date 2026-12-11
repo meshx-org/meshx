@@ -1,0 +1,45 @@
+# Audits the workflows, local actions and dependabot.yml with zizmor, a
+# security linter for GitHub Actions: template injection, over-broad token
+# permissions, unpinned actions, credentials left in checkouts and more.
+# https://docs.zizmor.sh/
+#
+# A finding fails the job, so it is fixed before it merges. To accept one,
+# add a `# zizmor: ignore[<audit>]` comment on the line with the reason.
+name: zizmor
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zizmor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Run zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          # Pinned, so a new zizmor release can't fail CI without a change here.
+          version: "1.33.1"
+          # Fail the job on findings and annotate them on the pull request,
+          # instead of uploading SARIF (which would need security-events: write).
+          advanced-security: "false"
+          annotations: "true"

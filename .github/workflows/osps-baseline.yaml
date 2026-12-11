@@ -1,0 +1,80 @@
+# Assesses the repository against OSPS Baseline Maturity Level 1, the
+# OpenSSF Open Source Project Security Baseline (https://baseline.openssf.org/)
+# that the bestpractices.dev Baseline badge certifies. Failed controls are
+# listed in the Security tab as code scanning alerts; every result is in the
+# run summary and the results artifact.
+#
+# Some controls read repository settings, such as branch protection, which
+# the workflow's GITHUB_TOKEN can't see. Those need a read-only GitHub App
+# token: create an app owned by the organization with read access to
+# Actions, Administration, Contents, Metadata and Security events, install it
+# on this repository, then
+# set the OSPS_APP_CLIENT_ID variable and the OSPS_APP_PRIVATE_KEY secret. Until
+# then the scan runs with GITHUB_TOKEN and reports those controls as
+# needing review.
+name: osps-baseline
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    # Weekly, Thursday 09:00 UTC.
+    - cron: "0 9 * * 4"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  assess:
+    name: OSPS Baseline evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Upload failed controls to the Security tab.
+      security-events: write
+    steps:
+      - name: Get a read-only app token
+        id: app-token
+        if: ${{ vars.OSPS_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.OSPS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OSPS_APP_PRIVATE_KEY }}
+          # Scoped to this repository and to read access, whatever the app
+          # itself is allowed.
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: read
+          permission-administration: read
+          permission-contents: read
+          permission-metadata: read
+          permission-security-events: read
+
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: OSPS Baseline scan
+        uses: revanite-io/osps-baseline-action@8417b9d0c0e789c3fe4e93996e47a3a8aafe6965 # v1.5.4
+        with:
+          owner: ${{ github.repository_owner }}
+          repo: ${{ github.event.repository.name }}
+          token: ${{ steps.app-token.outputs.token || github.token }}
+          catalog: "osps-baseline-2026-08"
+          upload-sarif: "true"
+          # A failed control is a finding to review, not a broken build.
+          fail-on-error: "false"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: osps-baseline-results-${{ github.run_number }}
+          path: evaluation_results/
+          retention-days: 30
