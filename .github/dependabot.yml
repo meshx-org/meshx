@@ -1,0 +1,34 @@
+# Version updates for what CI pins by commit SHA or image digest, which
+# otherwise never change on their own. Cargo dependencies get security
+# updates through the repository's Dependabot settings.
+version: 2
+
+updates:
+  # Actions used by the workflows and by the local composite actions.
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      # One pull request a week for minor and patch releases; a new major
+      # version still gets its own, since it may need workflow changes.
+      github-actions:
+        update-types:
+          - minor
+          - patch
+
+  # Base images in the Dockerfile.
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    groups:
+      docker:
+        patterns:
+          - "*"
