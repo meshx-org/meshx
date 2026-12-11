@@ -1,4 +1,4 @@
-#![doc = include_str!("../../../README.md")]
+#![doc = include_str!("../README.md")]
 
 /// The current version of the meshx package, set at build time
 pub const CARGO_PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
