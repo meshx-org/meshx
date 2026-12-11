@@ -19,7 +19,11 @@
 
 <div align="center">
 
-[![License](https://img.shields.io/github/license/meshx-org/meshx)](https://github.com/meshx-org/meshx/blob/main/LICENSE)
+[![Apache 2.0 License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![GitHub Release](https://img.shields.io/github/v/release/meshx-org/meshx)](https://github.com/meshx-org/meshx/releases)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18028/badge)](https://www.bestpractices.dev/projects/18028)
+[![OpenSSF Baseline](https://www.bestpractices.dev/projects/18028/baseline)](https://www.bestpractices.dev/projects/18028)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/meshx-org/meshx/badge)](https://scorecard.dev/viewer/?uri=github.com/meshx-org/meshx)
 [![Last Commit](https://img.shields.io/github/last-commit/meshx-org/meshx)](https://github.com/meshx-org/meshx)
 [![Maintenance Status](https://img.shields.io/badge/maintenance-actively--developed-brightgreen.svg)](https://github.com/meshx-org/meshx)
 </div>
