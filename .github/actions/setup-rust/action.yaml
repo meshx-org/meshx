@@ -23,7 +23,7 @@ runs:
   steps:
     # Rust Setup
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@56f84321dbccf38fb67ce29ab63e4754056677e0 # master
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: ${{ inputs.rust-toolchain }}
         targets: ${{ inputs.rust-targets }}

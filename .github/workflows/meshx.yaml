@@ -58,7 +58,7 @@ jobs:
           version: "29.x"
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
+        uses: $/.github/actions/setup-rust
       - name: Build
         run: cargo build
       - name: Test
@@ -81,7 +81,7 @@ jobs:
           version: "29.x"
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
+        uses: $/.github/actions/setup-rust
         with:
           rust-toolchain: nightly
           rust-components: rustfmt
@@ -104,8 +104,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: ./.github/workflows/docker-build-push.yaml
-    secrets: inherit
+    uses: $/.github/workflows/docker-build-push.yaml
     with:
       push: true
       image: ghcr.io/meshx-org/meshx
@@ -121,8 +120,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: ./.github/workflows/docker-build-push.yaml
-    secrets: inherit
+    uses: $/.github/workflows/docker-build-push.yaml
     with:
       push: true
       image: ghcr.io/meshx-org/meshx
@@ -170,7 +168,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
+        uses: $/.github/actions/setup-rust
         with:
           rust-toolchain: stable
           # Only needed for ubuntu
@@ -217,12 +215,12 @@ jobs:
           subject-path: "./artifacts/*/meshx*"
 
       - name: Create GitHub Release and upload binaries
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          name: ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          files: |
-            ./artifacts/*/*
-          token: ${{ github.token }}
-          prerelease: false
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "${TAG}" ./artifacts/*/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${TAG}" \
+            --verify-tag \
+            --generate-notes

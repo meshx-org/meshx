@@ -11,6 +11,10 @@ updates:
       - "/.github/actions/*"
     schedule:
       interval: weekly
+    # Wait a week after a release before proposing it, so a compromised or
+    # broken version has time to be noticed and pulled.
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: ci
     groups:
@@ -26,6 +30,10 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    # Wait a week after a release before proposing it, so a compromised or
+    # broken version has time to be noticed and pulled.
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: build
     groups:
