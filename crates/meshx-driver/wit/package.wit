@@ -1,482 +1,655 @@
-/// `meshx:driver@0.1.0`: the contract between a platform and a driver.
+/// The contract between a platform and the drivers that render an app
+/// manifest for a deployment target.
 ///
-/// An app manifest (`meshx.co/v2`) declares workloads and resources. When it
-/// is rendered for a target (a local host, a Kubernetes cluster, a hosted
-/// platform), the platform matches one driver to each resource and each
-/// workload by (type, target, class), and calls `driver.provision`. Resources
-/// render first, in the order their placeholders require; workloads render
-/// after them, with the bindings the resource drivers returned.
+/// An app manifest (`meshx.co/v2`) declares workloads and resources. To
+/// render a manifest for a target, such as a local host, a Kubernetes cluster
+/// or a hosted platform, the platform selects one driver for each resource
+/// and each workload by type, target and class, and calls `driver.provision`
+/// on it. Resources are rendered first, in the order their placeholders
+/// require. Workloads are rendered after them, with the bindings that the
+/// resource drivers returned.
 ///
-/// A driver answers with:
+/// A driver returns:
+///
 /// - outputs, which the manifest reads as `${resources.<name>.<output>}`;
-/// - how each consuming workload binds to a resource;
-/// - the artifacts the target applies;
-/// - the secrets the target stores;
-/// - state to hand back next time.
+/// - a binding for each workload that consumes a resource;
+/// - artifacts for the target to apply;
+/// - secrets for the target to store;
+/// - state, which the platform passes back on the next call.
 ///
-/// The platform knows no workload or resource type: what `app`, `service`,
-/// `records` or `http-server` mean lives entirely in their drivers.
+/// The platform does not interpret workload or resource types. The meaning
+/// of a type such as `app`, `service`, `records` or `http-server` is defined
+/// entirely by its drivers.
 ///
-/// A driver is a component targeting `render-driver` or `provision-driver`.
-/// The same component runs on a platform and in a developer's CLI.
+/// A driver is a component that targets the `render-driver` or
+/// `provision-driver` world. The same component runs on a platform and in
+/// the `meshx` CLI.
 package meshx:driver@0.1.0;
 
-/// What a driver is asked and what it answers.
+/// This interface defines the types that a platform and a driver exchange.
 interface types {
-  /// JSON text. Params, config, metadata and state have no shape common to
-  /// every driver; each publishes its own as a JSON Schema in `capabilities`.
+  /// A JSON document, encoded as UTF-8 text.
+  ///
+  /// Params, config, metadata and state have no shape common to all drivers.
+  /// Each driver publishes the shapes it accepts as JSON Schemas in its
+  /// `capabilities`.
   type json = string;
 
-  /// A resource as the manifest declares it.
+  /// A resource, as declared in a manifest.
   record resource-declaration {
-    /// Opaque and unique across the platform's organisations and
-    /// environments: compare it, never parse it. Every manifest that declares
-    /// the same type, class and id in one environment gets the same uid.
+    /// An identifier that is unique across the platform's organisations and
+    /// environments.
+    ///
+    /// The identifier is opaque: a driver MUST compare it and MUST NOT parse
+    /// it. Every manifest that declares the same type, class and id in one
+    /// environment receives the same uid.
     uid: string,
+    /// The resource type, such as `records` or `http-server`.
     %type: string,
-    /// `default` when the manifest gives none.
+    /// The resource class. This is `default` if the manifest does not set
+    /// one.
     class: string,
-    /// Set when manifests share the resource.
+    /// The identifier under which manifests share the resource, if any.
     id: option<string>,
   }
 
-  /// A workload as the manifest declares it.
+  /// A workload, as declared in a manifest.
   record workload-declaration {
-    /// Opaque and unique across the platform's organisations and
-    /// environments, like a resource's.
+    /// An identifier that is unique across the platform's organisations and
+    /// environments. It is opaque, like `resource-declaration.uid`.
     uid: string,
-    /// The manifest's `metadata.name`.
+    /// The `metadata.name` of the manifest that declares the workload.
     manifest: string,
     /// The workload's name in that manifest.
     name: string,
-    /// The manifest's `type`, or the one the platform inferred from the
-    /// components' exports (see `capabilities.accepts-exports`).
+    /// The workload type: the manifest's `type` or, if the manifest omits it,
+    /// the type that the platform inferred from the components' exports. See
+    /// `capabilities.accepts-exports`.
     %type: string,
-    /// `default` when the manifest gives none.
+    /// The workload class. This is `default` if the manifest does not set
+    /// one.
     class: string,
   }
 
-  /// Whether a consumer imports the resource's interface or exports the
-  /// interface the resource delivers to.
+  /// The direction of a binding between a workload and a resource.
   enum direction {
-    /// The workload calls the resource (`records`, `http-client`).
+    /// The workload imports an interface and calls the resource, as with
+    /// `records` or `http-client`.
     imported,
-    /// The resource calls the workload (`http-server`, `queue`, `schedule`,
-    /// `intents`).
+    /// The workload exports an interface and the resource calls it, as with
+    /// `http-server`, `queue`, `schedule` or `intents`.
     exported,
   }
 
-  /// A workload that uses the resource.
+  /// A workload that uses a resource.
   record consumer {
-    /// The consuming manifest's `metadata.name`.
+    /// The `metadata.name` of the manifest that declares the workload.
     manifest: string,
+    /// The workload's name in that manifest.
     workload: string,
-    /// What that manifest calls the resource.
+    /// The name under which that manifest declares the resource.
     name: string,
-    /// The import or export label the resource is bound to. The resource's
-    /// name, unless the manifest's binding names another.
+    /// The import or export label that the resource is bound to. This is the
+    /// resource's name, unless the manifest's binding names another label.
     label: string,
+    /// Whether the workload imports or exports the bound interface.
     direction: direction,
-    /// The binding's `config` from the manifest, placeholders resolved: what
-    /// the WIT leaves to the binding, such as messaging subjects, intent
-    /// filters or schedules. `{}` when the manifest gives none. Its shape is
+    /// The `config` of the manifest's binding, with placeholders resolved.
+    ///
+    /// This carries what the WIT interface leaves to the binding, such as
+    /// messaging subjects, intent filters or schedules. It is `{}` if the
+    /// manifest gives none. Its shape is defined by
     /// `capabilities.binding-config-schema`.
     config: json,
   }
 
-  /// An interface a component imports or exports, as `meshx inspect` reads
-  /// it from the component.
+  /// An interface that a component imports or exports.
   record world-item {
-    /// `namespace:package/interface@version`.
+    /// The interface name, in the form `namespace:package/interface@version`.
     %interface: string,
-    /// The item's label when the component gives it one (`import orders:
-    /// meshx:records/store`).
+    /// The label that the component gives the item, if any, as in
+    /// `import orders: meshx:records/store`.
     label: option<string>,
   }
 
-  /// A component of the workload, as built.
+  /// A built component of a workload.
   record component-info {
-    /// The component's name in the workload; `none` for the service.
+    /// The component's name in the workload. This is `none` for the
+    /// workload's service.
     name: option<string>,
-    /// Where the platform pulls it from, pinned by digest.
+    /// The image reference that the platform pulls the component from,
+    /// pinned by digest.
     image: string,
-    /// `sha256:...` of the component's bytes.
+    /// The digest of the component's bytes, in the form `sha256:<hex>`.
     digest: string,
+    /// The interfaces that the component imports.
     imports: list<world-item>,
+    /// The interfaces that the component exports.
     exports: list<world-item>,
   }
 
-  /// Where the manifest is rendered.
+  /// The deployment that a manifest is rendered for.
   record deploy-context {
-    /// `local`, `kubernetes`, or a platform's own name. A driver refuses a
-    /// target it doesn't know with `unsupported-target`.
+    /// The target's name: `local`, `kubernetes`, or a name that a platform
+    /// defines.
+    ///
+    /// A driver MUST return `driver-error::unsupported-target` for a target
+    /// it does not support.
     target: string,
+    /// The organisation that the manifest is deployed in, if any.
     organisation: option<string>,
+    /// The environment that the manifest is deployed to, if any.
     environment: option<string>,
+    /// The deployment's labels, as key-value pairs.
     labels: list<tuple<string, string>>,
   }
 
+  /// A request to provision a resource.
   record resource-request {
+    /// The resource to provision.
     declaration: resource-declaration,
-    /// Every workload, in every manifest, that uses the resource. A shared
-    /// resource is provisioned once, with all its consumers.
+    /// Every workload, in every manifest, that uses the resource.
+    ///
+    /// A shared resource is provisioned once, with all of its consumers.
     consumers: list<consumer>,
-    /// The manifest's params with placeholders resolved. A placeholder that
-    /// names a secret resolves to `{"$secret": {"name": ..., "key": ...}}`,
-    /// never to the value. Every manifest sharing a resource must give the
-    /// same params; the platform refuses the render otherwise.
+    /// The manifest's params for the resource, with placeholders resolved.
+    ///
+    /// A placeholder that refers to a secret resolves to
+    /// `{"$secret": {"name": ..., "key": ...}}`, never to the secret's value.
+    /// Every manifest that shares a resource MUST give the same params; the
+    /// platform refuses the render otherwise.
     params: json,
   }
 
+  /// A request to provision a workload.
   record workload-request {
+    /// The workload to provision.
     declaration: workload-declaration,
-    /// The manifest's whole `metadata`, as JSON: `name`, `annotations`, and
-    /// every other field. The platform reads none but `name`; a driver reads
-    /// the fields it declares in `capabilities.metadata-schema`.
+    /// The manifest's whole `metadata`: `name`, `annotations`, and every
+    /// other field.
+    ///
+    /// The platform reads only `name`. A driver reads the fields it declares
+    /// in `capabilities.metadata-schema`.
     metadata: json,
-    /// The workload as wash-runtime takes it, as JSON, placeholders resolved
-    /// and `hostInterfaces` complete: every binding a resource driver
-    /// returned for this workload is an entry, and no entry is a `ref`.
-    /// Images are pinned to the digests in `components`.
+    /// The workload in the form that wash-runtime accepts, with placeholders
+    /// resolved and `hostInterfaces` complete.
+    ///
+    /// Every binding that a resource driver returned for this workload is an
+    /// entry, and no entry is a `ref`. Images are pinned to the digests in
+    /// `components`.
     spec: json,
-    /// What each component imports and exports, so a driver can check them
-    /// against what the target provides without parsing wasm.
+    /// The workload's components, with their imports and exports, so that a
+    /// driver can check them against what the target provides without
+    /// parsing Wasm.
     components: list<component-info>,
+    /// The workload's service component, if it has one.
     service: option<component-info>,
-    /// Where the package's files are (the `assets/` folder packed beside the
-    /// manifest): an OCI reference pinned by digest, or `file://` on a
-    /// developer's machine. `none` when the package ships no files. A driver
-    /// never reads them; it refers to them in what it returns, such as a
-    /// `served-files` artifact.
+    /// The location of the package's files, if it ships any: the `assets/`
+    /// folder packed beside the manifest.
+    ///
+    /// This is an OCI reference pinned by digest, or a `file://` URL on a
+    /// developer's machine. A driver does not read the files; it refers to
+    /// them in its result, for example in a `served-files` artifact.
     files: option<string>,
   }
 
-  /// What is provisioned.
+  /// The resource or workload that a `provision` call is for.
   variant subject {
+    /// A resource.
     %resource(resource-request),
+    /// A workload.
     workload(workload-request),
   }
 
-  /// What was provisioned, without the parts that only `provision` needs.
+  /// A resource or workload that was provisioned earlier, identified by its
+  /// declaration alone.
   variant identity {
+    /// A resource.
     %resource(resource-declaration),
+    /// A workload.
     workload(workload-declaration),
   }
 
+  /// The arguments to `driver.provision`.
   record provision-request {
+    /// The resource or workload to provision.
     subject: subject,
+    /// The deployment that the manifest is rendered for.
     context: deploy-context,
-    /// The platform's configuration for this driver: what an operator set
-    /// where it's deployed (a region, a cluster, a size). Never part of a
-    /// manifest.
+    /// The platform's configuration for this driver.
+    ///
+    /// An operator sets this where the driver is deployed, for example a
+    /// region, a cluster or a size. It is never part of a manifest. Its shape
+    /// is defined by `capabilities.config-schema`.
     config: json,
-    /// What this driver returned as `state` for this subject last time. A
-    /// cache, not a record: a provision driver MUST find what it made
-    /// earlier by the subject's uid, so a crash between making something and
-    /// the platform saving `state` never makes it twice.
+    /// The `state` that this driver returned for the same subject on the
+    /// previous call, if any.
+    ///
+    /// State is a cache, not a record. A provision driver MUST find what it
+    /// created earlier by the subject's uid, so that a crash between creating
+    /// something and the platform saving `state` never creates it twice.
     state: option<json>,
-    /// What this driver last returned as `shared-state` in this environment,
-    /// for every subject it provisions there (e.g. one database cluster that
-    /// several `records` resources live in). The platform runs one call at a
-    /// time per driver and environment, so writes never race.
+    /// The `shared-state` that this driver last returned in this
+    /// environment, if any.
+    ///
+    /// Shared state is common to every subject that the driver provisions in
+    /// the environment, for example one database cluster that several
+    /// `records` resources live in. The platform makes at most one call at a
+    /// time per driver and environment, so updates to shared state never
+    /// race.
     shared-state: option<json>,
   }
 
-  /// The subject has no consumers left, or its workload left the manifest.
+  /// The arguments to `driver.deprovision`.
+  ///
+  /// The platform deprovisions a resource when it has no consumers left, and
+  /// a workload when it is removed from its manifest.
   record deprovision-request {
+    /// The resource or workload to deprovision.
     subject: identity,
+    /// The deployment that the subject was provisioned for.
     context: deploy-context,
+    /// The platform's configuration for this driver, as in
+    /// `provision-request.config`.
     config: json,
+    /// The `state` that this driver last returned for the subject, if any.
     state: option<json>,
+    /// The `shared-state` that this driver last returned in this
+    /// environment, if any.
     shared-state: option<json>,
   }
 
+  /// The arguments to `driver.health`.
   record health-request {
+    /// The resource or workload to check.
     subject: identity,
+    /// The deployment that the subject was provisioned for.
     context: deploy-context,
+    /// The platform's configuration for this driver, as in
+    /// `provision-request.config`.
     config: json,
+    /// The `state` that this driver last returned for the subject, if any.
     state: option<json>,
+    /// The `shared-state` that this driver last returned in this
+    /// environment, if any.
     shared-state: option<json>,
   }
 
-  /// A value the manifest can read. Never a secret: a secret reaches a
-  /// workload only through a binding.
+  /// A value that a manifest can read as `${resources.<name>.<output>}`.
+  ///
+  /// An output MUST NOT contain a secret. A secret reaches a workload only
+  /// through a binding.
   record output {
+    /// The output's name.
     name: string,
+    /// The output's value.
     value: string,
   }
 
-  /// How one consumer binds to the resource: an entry the platform adds to
-  /// that workload's `hostInterfaces`.
+  /// How one consumer binds to a resource.
+  ///
+  /// The platform adds each binding as an entry to the consuming workload's
+  /// `hostInterfaces`.
   record binding {
+    /// The `metadata.name` of the consumer's manifest.
     manifest: string,
+    /// The consuming workload's name in that manifest.
     workload: string,
-    /// The consumer's label this entry serves.
+    /// The consumer's import or export label that this entry serves.
     label: string,
-    /// `namespace:package@version`, e.g. `wasi:keyvalue@0.2.0-draft`.
+    /// The WIT package, in the form `namespace:package@version`, such as
+    /// `wasi:keyvalue@0.2.0-draft`.
     wit-package: string,
+    /// The interfaces of `wit-package` that the entry binds.
     interfaces: list<string>,
-    /// The entry's `name`: what a package that opens by name opens
-    /// (`store.open("sessions")`), and the label it binds. Usually the
-    /// consumer's label; `none` for packages with no name, like `wasi:http`.
+    /// The entry's `name`, if the package uses one.
+    ///
+    /// A package that opens by name opens this name, as in
+    /// `store.open("sessions")`, and it is the label that the entry binds. It
+    /// is usually the consumer's label, and `none` for packages that use no
+    /// name, such as `wasi:http`.
     name: option<string>,
-    /// The host's configuration for the interface. Never a secret's value:
-    /// a secret reaches a workload as a `wasmcloud:secrets/secret` binding
-    /// whose config names it.
+    /// The host's configuration for the interface, as key-value pairs.
+    ///
+    /// This MUST NOT contain a secret's value. A secret reaches a workload as
+    /// a `wasmcloud:secrets/secret` binding whose config names the secret.
     config: list<tuple<string, string>>,
   }
 
-  /// Where a new secret's value comes from.
+  /// The source of a new secret's value.
   variant secret-source {
-    /// A value an upstream handed the driver, such as a token it issued.
+    /// A value that the driver received from an upstream service, such as a
+    /// token that the service issued.
     given(list<u8>),
-    /// This many random bytes, generated by the target, so the driver never
-    /// sees them.
+    /// A value of this many random bytes, generated by the target so that
+    /// the driver never sees it.
     generated(u32),
   }
 
-  /// A secret for the target to store. `provision-result.secrets` is the
-  /// only place secret material may appear: never in state, outputs,
-  /// bindings, artifacts or messages.
+  /// A secret for the target to store.
+  ///
+  /// `provision-result.secrets` is the only place where secret material may
+  /// appear. It MUST NOT appear in state, outputs, bindings, artifacts or
+  /// messages.
   record new-secret {
+    /// The secret's name.
     name: string,
+    /// The key within the secret.
     key: string,
+    /// Where the value comes from.
     source: secret-source,
   }
 
-  /// Something the target applies. Every kind is generic, so a target
-  /// applies it without knowing which workload or resource type made it:
-  /// - `file`: `content` written at `name`, a path relative to the render's
-  ///   output directory;
-  /// - `kubernetes-manifest`: a YAML document for the cluster;
-  /// - `served-files`: JSON `{"source": <path in the package's files>,
-  ///   "at": <URL path>}`. The target serves those files at that path, from
-  ///   the files the request's `files` points at.
+  /// Something for the target to apply.
+  ///
+  /// Every kind is generic, so that a target can apply an artifact without
+  /// knowing which workload or resource type produced it. The following kinds
+  /// are defined:
+  ///
+  /// - `file`: `content` is written to `name`, a path relative to the
+  ///   render's output directory.
+  /// - `kubernetes-manifest`: `content` is a YAML document for the cluster.
+  /// - `served-files`: `content` is JSON of the form
+  ///   `{"source": <path in the package's files>, "at": <URL path>}`. The
+  ///   target serves the files at `source`, from the files that
+  ///   `workload-request.files` locates, under the URL path `at`.
   record artifact {
-    /// A target MUST refuse a kind it doesn't know rather than skip it.
+    /// The artifact's kind. A target MUST refuse a kind that it does not
+    /// recognize rather than skip it.
     kind: string,
-    /// For `file`, a path; for other kinds, unique within the result. An
-    /// artifact an earlier render applied and this one leaves out is
-    /// deleted.
+    /// For `file`, a path; for other kinds, a name unique within the result.
+    ///
+    /// When an artifact that an earlier render applied is missing from a
+    /// later render's result, the target deletes it.
     name: string,
+    /// The media type of `content`, such as `application/yaml`.
     media-type: string,
+    /// The artifact's content.
     content: list<u8>,
   }
 
+  /// Whether a `provision` call has finished.
   variant status {
+    /// The subject is provisioned.
     ready,
-    /// Not done yet. Call `provision` again, with the state this result
-    /// returns, after this many milliseconds.
+    /// The subject is not provisioned yet. The platform calls `provision`
+    /// again after this many milliseconds, with the state that this result
+    /// returns.
     pending(u32),
   }
 
-  /// Errors are not messages: they are a `driver-error`.
+  /// The severity of a `message`.
+  ///
+  /// There is no error level: a driver returns an error as a `driver-error`.
   enum level {
+    /// Information for whoever ran the render.
     info,
+    /// Something that is likely a mistake but does not stop the render.
     warn,
   }
 
-  /// A finding about the manifest for whoever ran the render to act on, such
-  /// as a deprecated param or a setting the target ignores. Part of the
-  /// result, so it is deterministic: `meshx render` prints it and a platform
-  /// keeps it with the deploy. Diagnostic logs ("created tenant",
-  /// "retrying") are not messages; they go to `wasi:logging`.
+  /// A finding about the manifest, for whoever ran the render to act on,
+  /// such as a deprecated param or a setting that the target ignores.
+  ///
+  /// Messages are part of the result, so they are deterministic:
+  /// `meshx render` prints them, and a platform keeps them with the
+  /// deployment. Diagnostic logs, such as "created tenant" or "retrying", are
+  /// not messages; a driver writes them to `wasi:logging`.
   record message {
+    /// The message's severity.
     level: level,
-    /// A JSON pointer into `params`, `config`, `metadata` or a consumer's
-    /// binding `config`, e.g. `/size`, when the message is about one field.
+    /// The field that the message is about, if any: a JSON pointer into
+    /// `params`, `config`, `metadata` or a consumer's binding `config`, such
+    /// as `/size`.
     field: option<string>,
+    /// The message text, for a person to read.
     text: string,
   }
 
+  /// The result of a successful `provision` call.
   record provision-result {
+    /// Whether provisioning has finished.
     status: status,
-    /// For a resource only; a workload has none.
+    /// The resource's outputs. This is empty for a workload.
     outputs: list<output>,
-    /// For a resource only: one or more per consumer.
+    /// The resource's bindings, at least one per consumer. This is empty for
+    /// a workload.
     bindings: list<binding>,
+    /// Artifacts for the target to apply.
     artifacts: list<artifact>,
+    /// Secrets for the target to store.
     secrets: list<new-secret>,
+    /// State for the platform to pass back on the next call for this
+    /// subject.
     state: option<json>,
-    /// Replaces the environment's shared state for this driver. `none`
-    /// leaves it as it was.
+    /// The new shared state for this driver in this environment. If this is
+    /// `none`, the shared state is left unchanged.
     shared-state: option<json>,
+    /// Findings about the manifest.
     messages: list<message>,
   }
 
-  /// How the subject is doing, as the platform's console and readiness
-  /// ordering see it.
+  /// The health of a provisioned subject, which the platform shows and uses
+  /// to order readiness.
   variant health-state {
+    /// The subject is running as requested.
     ready,
-    /// Still being made or rolled out.
+    /// The subject is still being created or rolled out. The string
+    /// describes the progress.
     progressing(string),
-    /// Running, but not as asked.
+    /// The subject is running, but not as requested. The string describes
+    /// why.
     degraded(string),
-    /// Not running.
+    /// The subject is not running. The string describes why.
     failing(string),
-    /// The driver can't tell, e.g. a render driver, which reaches nothing.
-    /// The target's own status stands.
+    /// The driver cannot tell, as with a render driver, which reaches
+    /// nothing. The target's own status applies.
     unknown,
   }
 
-  /// A field that is missing, unknown or wrong.
+  /// A field that is missing, unknown or invalid.
   record problem {
-    /// A JSON pointer into `params`, `config`, `metadata` or a consumer's
-    /// binding `config`, e.g. `/size`.
+    /// A JSON pointer to the field in `params`, `config`, `metadata` or a
+    /// consumer's binding `config`, such as `/size`.
     field: string,
+    /// What is wrong with the field, for a person to read.
     message: string,
   }
 
-  /// Every failure names its class, so the platform can tell what to do
-  /// without parsing a message. Theirs to fix: `unsupported-target`,
-  /// `invalid-params`, `invalid-config`, `unsupported-component`,
-  /// `conflict`, `denied`. Worth a retry: `unavailable`, `throttled`.
-  /// `failed` is neither and is reported as it is.
+  /// An error returned by a driver.
   ///
-  /// Treat the set as open. Later versions of this package may add cases; a
-  /// platform that runs drivers built against several versions maps a case
-  /// it doesn't know to `failed`, and a driver uses
-  /// `failed` for anything no other case fits. The strings are detail for a
-  /// person or a log, never for matching on.
+  /// Each case is a class of failure, so that the platform can decide what
+  /// to do without parsing a message:
+  ///
+  /// - `unsupported-target`, `invalid-params`, `invalid-config`,
+  ///   `unsupported-component`, `conflict` and `denied` need a change to the
+  ///   manifest, the driver's configuration or the platform's grant.
+  ///   Retrying does not help.
+  /// - `unavailable` and `throttled` are transient, and a retry may succeed.
+  /// - `failed` is any other failure, and is reported as it is.
+  ///
+  /// The set of cases is open: later versions of this package may add cases.
+  /// A platform that runs drivers built against several versions MUST treat
+  /// a case that it does not recognize as `failed`, and a driver SHOULD
+  /// return `failed` for a failure that no other case describes. The strings
+  /// are details for a person or a log; they MUST NOT be matched on.
   variant driver-error {
-    /// The driver has nothing for this target.
+    /// The driver does not support the requested target.
     unsupported-target(string),
-    /// The manifest's params, metadata or a binding's config.
+    /// The manifest's params, its metadata, or a binding's config is invalid.
     invalid-params(list<problem>),
-    /// The platform's config for this driver.
+    /// The platform's configuration for this driver is invalid.
     invalid-config(list<problem>),
-    /// A component imports something the target can't provide, e.g. an
-    /// interface the shell it installs into lacks.
+    /// A component imports an interface that the target cannot provide, such
+    /// as one missing from the shell that the app is installed into.
     unsupported-component(string),
-    /// The name the subject needs is taken by something this driver didn't
-    /// make.
+    /// A name that the subject needs is taken by something this driver did
+    /// not create.
     conflict(string),
-    /// The platform refused a call the driver made, such as a host outside
-    /// its grant.
+    /// The platform refused a call that the driver made, such as a request
+    /// to a host outside its grant.
     denied(string),
+    /// A service that the driver depends on is unavailable.
     unavailable(string),
+    /// A service that the driver depends on is limiting its request rate.
     throttled(string),
+    /// Any other failure.
     failed(string),
   }
 
-  /// How a transaction can span what a driver provisions.
+  /// How far a transaction can extend over what a driver provisions.
   enum transaction-scope {
-    /// No transactions.
+    /// The driver's resources cannot take part in transactions.
     none,
-    /// Within one backend instance.
+    /// A transaction can span resources on one backend instance.
     local,
-    /// Across backends, joining a distributed transaction.
+    /// A transaction can span backends, by joining a distributed
+    /// transaction.
     distributed,
   }
 
-  /// What a resource driver's backend offers a manifest's `transactions:`
-  /// group. The platform checks groups against it before provisioning.
+  /// The transaction support that a resource driver's backend offers to a
+  /// manifest's `transactions` groups.
+  ///
+  /// The platform checks each group against it before provisioning anything.
   record transaction-support {
+    /// How far a transaction can extend.
     scope: transaction-scope,
-    /// Isolation levels it can give, e.g. `read-committed`, `serializable`.
+    /// The isolation levels that the backend provides, such as
+    /// `read-committed` or `serializable`.
     isolation: list<string>,
-    /// Whether one-way effects (sends, appends, publishes) can be stored
-    /// with the data and delivered after the commit.
+    /// Whether one-way effects, such as sends, appends and publishes, can be
+    /// stored with the data and delivered after the commit.
     outbox: bool,
-    /// Whether resources it provisions can share one database, and so one
-    /// local transaction.
+    /// Whether resources that the driver provisions can share one database,
+    /// and therefore one local transaction.
     shared-database: bool,
-    /// Whether it takes effects from a transaction on another backend,
-    /// deduplicated by key.
+    /// Whether the backend accepts effects from a transaction on another
+    /// backend, deduplicated by key.
     accepts-effects: bool,
   }
 
-  /// What a driver handles, read without provisioning anything. The platform
-  /// lists and matches drivers with it, and checks a manifest's params,
-  /// metadata, binding config, imports and `${resources.x.y}` references
-  /// before rendering.
+  /// What a driver supports, read without provisioning anything.
+  ///
+  /// The platform uses it to list drivers and to select one for each
+  /// subject. It also uses it to check a manifest's params, metadata, binding
+  /// config, imports and `${resources.<name>.<output>}` references before
+  /// rendering.
   record capabilities {
+    /// The resource types that the driver provisions.
     resource-types: list<string>,
+    /// The workload types that the driver provisions.
     workload-types: list<string>,
+    /// The targets that the driver supports.
     targets: list<string>,
-    /// For a workload driver: exports (`namespace:package/interface`) that
-    /// mark a component as this driver's, so a manifest may leave `type`
-    /// out. The platform infers a type only when exactly one driver
-    /// matches.
+    /// For a workload driver, the exports (`namespace:package/interface`)
+    /// that mark a component as this driver's, so that a manifest can omit
+    /// the workload's `type`.
+    ///
+    /// The platform infers a type only when exactly one driver matches.
     accepts-exports: list<string>,
-    /// For a resource driver: the interfaces it binds
-    /// (`namespace:package/interface@version`), so an import its backend
-    /// can't serve is refused at render.
+    /// For a resource driver, the interfaces that it binds
+    /// (`namespace:package/interface@version`), so that an import its backend
+    /// cannot serve is refused at render time.
     provides: list<string>,
+    /// The JSON Schema of a resource's `params`.
     params-schema: json,
+    /// The JSON Schema of the platform's configuration for this driver.
     config-schema: json,
-    /// JSON Schema of the `metadata` fields the driver reads (e.g. an app's
-    /// `label`, `icon`, `accent`). The platform warns on fields no driver
-    /// declares, and refuses one that two drivers of a render both declare
-    /// with different schemas.
+    /// The JSON Schema of the `metadata` fields that the driver reads, such
+    /// as an app's `label`, `icon` and `accent`, if it reads any.
+    ///
+    /// The platform warns about fields that no driver declares, and refuses
+    /// a field that two drivers in one render declare with different schemas.
     metadata-schema: option<json>,
-    /// JSON Schema of a consumer's binding `config`.
+    /// The JSON Schema of a consumer's binding `config`, if the driver
+    /// accepts one.
     binding-config-schema: option<json>,
-    /// The outputs `provision` always returns.
+    /// The names of the outputs that `provision` always returns.
     outputs: list<string>,
-    /// `none` for a workload driver, or a resource driver whose resources
-    /// can't join a transaction.
+    /// The transaction support of the driver's backend. This is `none` for a
+    /// workload driver, and for a resource driver whose resources cannot take
+    /// part in transactions.
     transactions: option<transaction-support>,
   }
 }
 
-/// The one interface a driver exports.
+/// The interface that every driver exports.
 interface driver {
   use types.{capabilities, provision-request, provision-result, deprovision-request, health-request, health-state, driver-error};
 
+  /// Return the driver's capabilities.
+  ///
+  /// This takes no request, so the result describes the driver alone. The
+  /// platform uses it to list drivers and to select one for each subject.
   describe: func() -> capabilities;
 
-  /// Render, or make and render. Called on every deploy, and again after
-  /// `pending`. The same request MUST lead to the same subject, never a
-  /// second one.
+  /// Provision a resource or workload, and render it for the target.
+  ///
+  /// A render driver only renders. A provision driver also creates what the
+  /// subject needs, such as a database tenant. The platform calls this on
+  /// every deployment, and again after a result whose status is `pending`.
+  /// Repeated calls with the same request MUST converge on the same subject,
+  /// and MUST NOT create a second one.
   provision: async func(request: provision-request) -> result<provision-result, driver-error>;
 
-  /// Undo what `provision` made. The platform deletes the artifacts it
-  /// applied itself; a driver that made nothing returns `ok`.
+  /// Remove what `provision` created for a subject.
+  ///
+  /// The platform deletes the artifacts that it applied itself. A driver
+  /// that created nothing returns `ok`.
   deprovision: async func(request: deprovision-request) -> result<_, driver-error>;
 
-  /// Polled by the platform once a subject is provisioned (OAM's health
-  /// policy): for readiness ordering and the console. A render driver
-  /// returns `unknown`.
+  /// Report the health of a provisioned subject.
+  ///
+  /// The platform polls this once a subject is provisioned, to order
+  /// readiness and to show the subject's health. A render driver returns
+  /// `health-state::unknown`.
   health: async func(request: health-request) -> result<health-state, driver-error>;
 }
 
-/// A driver that only renders: a request in; outputs, bindings and artifacts
-/// out. It gives the same answer on a platform and on a developer's machine.
+/// A driver that only renders: it turns a request into outputs, bindings and
+/// artifacts, and returns the same result on a platform as on a developer's
+/// machine.
 ///
-/// A host runs it with deterministic stand-ins for the WASI imports a
-/// toolchain adds on its own: `wasi:random` from a fixed seed, `wasi:clocks`
-/// fixed at the Unix epoch, an empty `wasi:cli/environment` and no
-/// filesystem preopens. Logs go to `wasi:logging`, which only writes, so a
-/// render stays deterministic: `meshx render` shows them as they arrive, and
-/// a platform keeps them with the driver's other logs. A host MUST refuse a
-/// render driver that imports any other interface with functions in it.
-/// Interfaces that only declare types, like this package's `types`, have
-/// nothing to call.
+/// A host runs a render driver with deterministic stand-ins for the WASI
+/// interfaces that some toolchains import on their own: `wasi:random` seeded
+/// with a fixed value, `wasi:clocks` fixed at the Unix epoch, an empty
+/// `wasi:cli/environment`, and no filesystem preopens. A host MUST refuse a
+/// render driver that imports any other interface with functions, apart from
+/// those that this world imports. Interfaces that only define types, such as
+/// this package's `types`, have nothing to call and are allowed.
 ///
-/// Build a driver for a target with no WASI, so it imports only what this
-/// world declares. In Rust, generate the bindings with wit-bindgen, then:
+/// `wasi:logging` only writes, so logging does not make a render
+/// nondeterministic. `meshx render` shows log messages as they arrive, and a
+/// platform keeps them with the driver's other logs.
+///
+/// To import nothing beyond this world, build the driver for a target without
+/// WASI. In Rust, generate the bindings with `wit-bindgen`, then run:
 ///
 /// ```sh
 /// cargo build --release --target wasm32-unknown-unknown
 /// wasm-tools component new target/wasm32-unknown-unknown/release/<driver>.wasm -o <driver>.wasm
 /// ```
 ///
-/// A build for a WASI target such as `wasm32-wasip2` imports stdio,
-/// terminal, `wasi:io` and `wasi:cli/exit` interfaces through the standard
-/// library, whether the driver uses them or not, and is refused. Without
-/// WASI, std functions that need an operating system (printing, the system
-/// clock, files) don't work; a driver logs through `wasi:logging` instead.
+/// A build for a WASI target such as `wasm32-wasip2` is refused: the Rust
+/// standard library imports the `wasi:cli` stdio, terminal and exit
+/// interfaces and `wasi:io`, whether the driver uses them or not. Without
+/// WASI, standard library functions that need an operating system, such as
+/// printing, the system clock and file access, do not work; a driver logs
+/// through `wasi:logging` instead.
 world render-driver {
   import wasi:logging/logging@0.1.0-draft;
   export driver;
 }
 
-/// A driver that makes things exist: a database tenant, a DNS record. It
-/// runs where the platform's credentials are. Which hosts it may reach is
-/// the platform's grant, not the driver's choice. It reads its own
-/// credentials through labeled `wasmcloud:secrets/secret` imports, which the
-/// platform binds from the driver's config.
+/// A driver that creates what a subject needs, such as a database tenant or a
+/// DNS record, and renders it.
+///
+/// A provision driver runs where the platform's credentials are. The hosts
+/// that it can reach through `wasi:http/client` are granted by the platform,
+/// not chosen by the driver. It reads its own credentials through labeled
+/// `wasmcloud:secrets/secret` imports, which the platform binds from the
+/// driver's configuration.
 world provision-driver {
   include render-driver;
   import wasi:http/client@0.3.0;
