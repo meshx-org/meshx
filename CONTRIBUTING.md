@@ -26,17 +26,12 @@ to report them privately.
 
 You need:
 
-- [Rust](https://www.rust-lang.org/tools/install). `rust-toolchain.toml` pins
-  the stable channel, so `rustup` installs the right version the first time you
-  run `cargo`.
+- [Rust](https://www.rust-lang.org/tools/install) 1.100 or later.
+  `rust-toolchain.toml` pins the stable channel, so `rustup` installs it the
+  first time you run `cargo`.
 - The nightly toolchain, for formatting only: `rustup toolchain install nightly --component rustfmt`.
-
-CI also installs these before it builds and tests; install them to match it:
-
-- [protoc](https://grpc.io/docs/protoc-installation/) 29 or later
-- [wasm-tools](https://github.com/bytecodealliance/wasm-tools)
-- [Go](https://go.dev/dl/) and [TinyGo](https://tinygo.org/getting-started/install/)
-- [Node.js](https://nodejs.org/) 22
+- [protoc](https://grpc.io/docs/protoc-installation/) 29 or later, which CI
+  installs before it builds.
 
 ## Building and testing
 
