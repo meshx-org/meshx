@@ -1,0 +1,168 @@
+# OpenSSF Security Insights: machine-readable facts about this project's
+# security, read by scanners such as the OSPS Baseline workflow.
+# Specification: https://github.com/ossf/security-insights
+#
+# Keep it true: when a link, tool or process changes, update this file and
+# its `last-updated` date. Review it at least once a year (`last-reviewed`).
+header:
+  schema-version: 2.2.0
+  last-updated: "2026-12-12"
+  last-reviewed: "2026-12-12"
+  url: https://raw.githubusercontent.com/meshx-org/meshx/main/security-insights.yml
+
+project:
+  name: MeshX
+  homepage: https://github.com/meshx-org/meshx
+  administrators:
+    - name: szkabaroli
+      social: https://github.com/szkabaroli
+      primary: true
+  repositories:
+    - name: meshx
+      url: https://github.com/meshx-org/meshx
+      comment: The MeshX CLI and the client libraries it uses.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    policy: https://github.com/meshx-org/meshx/blob/main/SECURITY.md
+    comment: |
+      Report vulnerabilities privately through GitHub private vulnerability
+      reporting: https://github.com/meshx-org/meshx/security/advisories/new
+  documentation:
+    quickstart-guide: https://github.com/meshx-org/meshx/blob/main/crates/meshx/README.md#quickstart
+    detailed-guide: https://github.com/meshx-org/meshx/blob/main/crates/meshx/README.md
+    support-policy: https://github.com/meshx-org/meshx/blob/main/SECURITY.md#supported-versions
+
+repository:
+  url: https://github.com/meshx-org/meshx
+  # No stable release yet (see the README).
+  status: WIP
+  accepts-change-request: true
+  accepts-automated-change-request: true
+  core-team:
+    - name: szkabaroli
+      social: https://github.com/szkabaroli
+      primary: true
+  license:
+    url: https://github.com/meshx-org/meshx/blob/main/LICENSE
+    expression: Apache-2.0
+  documentation:
+    contributing-guide: https://github.com/meshx-org/meshx/blob/main/CONTRIBUTING.md
+    review-policy: https://github.com/meshx-org/meshx/blob/main/CONTRIBUTING.md#pull-requests
+    security-policy: https://github.com/meshx-org/meshx/blob/main/SECURITY.md
+  release:
+    automated-pipeline: true
+    distribution-points:
+      - uri: https://github.com/meshx-org/meshx/releases
+        comment: CLI binaries for Linux, macOS and Windows, built from `meshx-v*` tags.
+      - uri: ghcr.io/meshx-org/meshx
+        comment: Container image. Release tags match the version; `canary-v2` tracks main.
+    changelog: https://github.com/meshx-org/meshx/blob/main/CHANGELOG.md
+    attestations:
+      - name: SLSA build provenance
+        location: https://github.com/meshx-org/meshx/attestations
+        predicate-uri: https://slsa.dev/provenance/v1
+        comment: |
+          The release workflow attests every release binary. Verify one with
+          `gh attestation verify <file> --repo meshx-org/meshx`.
+  security:
+    assessments:
+      self:
+        comment: No self-assessment has been completed yet.
+    tools:
+      - name: CodeQL
+        type: SAST
+        rulesets:
+          - security-extended
+        comment: GitHub code scanning default setup, for Rust and GitHub Actions.
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+      - name: Clippy
+        type: SAST
+        rulesets:
+          - default
+        comment: Runs with `-D warnings` in the lint job; any finding fails CI.
+        integration:
+          adhoc: false
+          ci: true
+          release: false
+        results: {}
+      - name: zizmor
+        type: SAST
+        version: 1.33.1
+        rulesets:
+          - default
+        comment: Audits GitHub Actions workflows, local actions and dependabot.yml.
+        integration:
+          adhoc: false
+          ci: true
+          release: false
+        results: {}
+      - name: cargo-deny
+        type: SCA
+        version: 0.22.3
+        rulesets:
+          - deny.toml
+        comment: RustSec advisories, licenses and dependency sources; advisories also checked daily.
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+      - name: GitHub dependency review
+        type: SCA
+        rulesets:
+          - default
+        comment: Flags vulnerable dependencies a pull request adds.
+        integration:
+          adhoc: false
+          ci: true
+          release: false
+        results: {}
+      - name: GitHub secret scanning
+        type: secret
+        rulesets:
+          - default
+        comment: With push protection, non-provider patterns and validity checks.
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+      - name: OpenSSF Scorecard
+        type: other
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: false
+          release: false
+        results: {}
+      - name: OSPS Baseline scanner
+        type: other
+        rulesets:
+          - osps-baseline-2026-08
+        comment: Assesses the repository against OSPS Baseline Maturity Level 1.
+        integration:
+          adhoc: true
+          ci: false
+          release: false
+        results: {}
+      - name: cargo-fuzz
+        type: fuzzing
+        version: 0.13.2
+        rulesets:
+          - default
+        comment: |
+          libFuzzer targets with AddressSanitizer for the host's control
+          channel, workload identities from the controller and --control
+          endpoints; see fuzz/README.md. Each target runs for 15 minutes twice
+          a week, and for a minute on pull requests that touch the code it covers.
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
