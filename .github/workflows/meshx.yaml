@@ -27,6 +27,9 @@ env:
   # target/ links, caches and restores faster.
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # The caches below don't keep incremental build files, so on CI they would
+  # only take up disk space.
+  CARGO_INCREMENTAL: "0"
 
 # Read-only by default. Jobs that publish declare the write access they need.
 permissions:
@@ -63,6 +66,25 @@ jobs:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
+      # Windows doesn't cache target/ (see setup-rust), so it would compile every
+      # dependency on each run. sccache caches each compiled crate on its own
+      # instead. Only main writes to the cache, like setup-rust's cache. This job
+      # publishes nothing, and the release jobs below don't use sccache.
+      - name: Setup sccache
+        if: runner.os == 'Windows'
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11 # zizmor: ignore[cache-poisoning]
+        with:
+          version: v0.21.0
+      - name: Use sccache
+        if: runner.os == 'Windows'
+        env:
+          SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+        run: |
+          {
+            echo "SCCACHE_GHA_ENABLED=true"
+            echo "SCCACHE_GHA_RW_MODE=${SCCACHE_GHA_RW_MODE}"
+            echo "RUSTC_WRAPPER=sccache"
+          } >> "${GITHUB_ENV}"
       - name: Build
         run: cargo build
       - name: Test
