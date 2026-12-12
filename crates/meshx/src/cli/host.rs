@@ -130,10 +130,6 @@ pub struct HostCommand {
     #[arg(long = "wasi-otel", default_value_t = false)]
     pub wasi_otel: bool,
 
-    /// Offer `wasi:webgpu` (not on Windows).
-    #[arg(long = "wasi-webgpu", default_value_t = false)]
-    pub wasi_webgpu: bool,
-
     /// Let workloads reach loopback addresses they list in `allowedHosts`.
     #[arg(long = "allow-host-loopback", default_value_t = false)]
     pub allow_host_loopback: bool,
@@ -1137,16 +1133,6 @@ impl CliCommand for HostCommand {
         }
         if self.wasi_otel {
             builder = builder.with_plugin(Arc::new(plugin::wasi_otel::WasiOtel::default()))?;
-        }
-        #[cfg(not(target_os = "windows"))]
-        if self.wasi_webgpu {
-            builder = builder.with_plugin(Arc::new(plugin::wasi_webgpu::WebGpu::new(
-                plugin::wasi_webgpu::WebGpuBackend::All,
-            )?))?;
-        }
-        #[cfg(target_os = "windows")]
-        if self.wasi_webgpu {
-            tracing::warn!("--wasi-webgpu is not supported on Windows and is ignored");
         }
 
         let link = ControllerLink::new();
