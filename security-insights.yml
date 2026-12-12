@@ -151,3 +151,18 @@ repository:
           ci: false
           release: false
         results: {}
+      - name: cargo-fuzz
+        type: fuzzing
+        version: 0.13.2
+        rulesets:
+          - default
+        comment: |
+          libFuzzer targets with AddressSanitizer for the host's control
+          channel, workload identities from the controller and --control
+          endpoints; see fuzz/README.md. Each target runs for 15 minutes twice
+          a week, and for a minute on pull requests that touch the code it covers.
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
