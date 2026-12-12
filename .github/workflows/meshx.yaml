@@ -78,7 +78,7 @@ jobs:
       - name: Use sccache
         if: runner.os == 'Windows'
         env:
-          SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+          SCCACHE_GHA_RW_MODE: READ_WRITE
         run: |
           {
             echo "SCCACHE_GHA_ENABLED=true"
