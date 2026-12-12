@@ -34,7 +34,11 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A new push to a pull request cancels its older run. Runs on main and on tags
+  # finish, because the canary image's build cache is written only when its build
+  # completes: a new run waits for the one in progress, and replaces any run that
+  # is already waiting.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
