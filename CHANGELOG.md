@@ -26,6 +26,14 @@ advisory or CVE IDs, so you can tell whether you need to upgrade.
 
 - Runs components with wash-runtime 2.13.1.
 - Uses rustls for TLS instead of the platform's native TLS library.
+- Builds only the wash-runtime plugins meshx uses, so it compiles faster and the
+  binary is smaller.
+
+### Removed
+
+- `wasi:webgpu`: the `meshx host --wasi-webgpu` flag and the `dev.wasi_webgpu`
+  setting. A config that still sets it loads, with a warning that it has no
+  effect.
 
 ### Fixed
 
