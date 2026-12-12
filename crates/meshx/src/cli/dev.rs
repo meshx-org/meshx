@@ -255,7 +255,6 @@ impl CliCommand for DevCommand {
                 .as_ref()
                 .map(|p| project_dir.join(p)),
             blobstore_root,
-            wasi_webgpu: dev_config.wasi_webgpu,
             wasi_otel: dev_config.wasi_otel,
             meters: ctx.meters(),
         })
