@@ -47,8 +47,6 @@ pub(crate) struct HostOptions {
     pub keyvalue_path: Option<PathBuf>,
     /// Root folder for plain `wasi:blobstore` containers. Created if missing.
     pub blobstore_root: PathBuf,
-    /// Offer `wasi:webgpu` (not on Windows).
-    pub wasi_webgpu: bool,
     /// Offer `wasi:otel`, so components export their own telemetry through
     /// this process's OpenTelemetry exporters.
     pub wasi_otel: bool,
@@ -163,18 +161,6 @@ pub(crate) async fn start(options: HostOptions) -> anyhow::Result<RunningHost> {
     if options.wasi_otel {
         host_builder = host_builder.with_plugin(Arc::new(WasiOtel::default()))?;
         debug!("wasi:otel enabled");
-    }
-    #[cfg(not(target_os = "windows"))]
-    if options.wasi_webgpu {
-        host_builder =
-            host_builder.with_plugin(Arc::new(wash_runtime::plugin::wasi_webgpu::WebGpu::new(
-                wash_runtime::plugin::wasi_webgpu::WebGpuBackend::All,
-            )?))?;
-        info!("wasi:webgpu enabled");
-    }
-    #[cfg(target_os = "windows")]
-    if options.wasi_webgpu {
-        tracing::warn!("wasi:webgpu is not supported on Windows and is ignored");
     }
     // Named-interface (`implements`) plugins: a host interface with a `name`
     // picks its backend from its own config (`backend`, `url`, ...).
