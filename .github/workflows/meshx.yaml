@@ -224,3 +224,27 @@ jobs:
             --title "${TAG}" \
             --verify-tag \
             --generate-notes
+      # The Homebrew formula: meshx-org/homebrew-tap writes Formula/meshx.rb for the release and
+      # opens its PR. This only tells it to, with an octo-sts token whose trust policy there
+      # (.github/chainguard/meshx-release.sts.yaml) grants this workflow, for a meshx-v<x.y.z> tag,
+      # the dispatch. A failure here does not fail the release: run the tap's formula update by
+      # hand then.
+      - name: Get a Homebrew dispatch token from octo-sts
+        id: octo-sts-homebrew
+        continue-on-error: true
+        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+        with:
+          scope: meshx-org/homebrew-tap
+          identity: meshx-release
+
+      - name: Dispatch the Homebrew formula update
+        if: steps.octo-sts-homebrew.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.octo-sts-homebrew.outputs.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh api repos/meshx-org/homebrew-tap/dispatches \
+            -f event_type=formula-update \
+            -f 'client_payload[formula]=meshx' \
+            -f "client_payload[tag]=${TAG}"
