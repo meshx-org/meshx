@@ -65,6 +65,8 @@ tests will be asked to add them.
 - Integration tests go in [`tests/`](tests), with fixtures in
   [`tests/fixtures/`](tests/fixtures).
 - Tests must pass on Linux, macOS and Windows: CI runs all three.
+- Code that reads input from outside the process, such as the host's control
+  channel, should have a fuzz target. See [`fuzz/`](fuzz/README.md).
 
 ## Code requirements
 
