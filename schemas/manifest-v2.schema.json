@@ -1,0 +1,304 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "meshx manifest, meshx.co/v2",
+  "description": "One app manifest, rendered into each deployment target by drivers. Workloads are wash-runtime workloads; resources are Score-style. The YAML loader expands the `!ref <name>` tag to `{ \"ref\": \"<name>\" }` before validation. What this schema cannot check, the CLI does: that every `ref` and every name in `transactions` is a resource of this manifest, that every import a component makes is bound, and that each `${resources.<name>.<output>}` placeholder names a resource and an output its driver declares.",
+  "type": "object",
+  "required": ["apiVersion", "metadata"],
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "meshx.co/v2"
+    },
+    "metadata": {
+      "$ref": "#/$defs/metadata"
+    },
+    "workloads": {
+      "description": "Workloads by name. A manifest with no workloads ships only metadata and the files next to it (e.g. a theme).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/dnsLabel" },
+      "additionalProperties": { "$ref": "#/$defs/workload" }
+    },
+    "resources": {
+      "description": "Resources by name. A resource's name is the label a component imports or exports it under, so it is bound with nothing written in `hostInterfaces`.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/witLabel" },
+      "additionalProperties": { "$ref": "#/$defs/resource" }
+    },
+    "transactions": {
+      "description": "Groups of resources that must be able to share a transaction. Reserved: the CLI refuses this section until it can check groups against an environment's rules.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/witLabel" },
+      "additionalProperties": { "$ref": "#/$defs/transaction" }
+    }
+  },
+  "$defs": {
+    "dnsLabel": {
+      "description": "An RFC 1123 label: lowercase letters, digits and '-', 2 to 63 characters, not starting or ending with '-'. Score's rule for workload names.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$"
+    },
+    "witLabel": {
+      "description": "A WIT label in kebab case (`orders`, `deliver-mail`), at most 63 characters, so it is also an RFC 1123 label.",
+      "type": "string",
+      "maxLength": 63,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+    },
+    "stringMap": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "annotations": {
+      "description": "String values, keyed like Kubernetes annotations: an optional DNS-name prefix and '/', then a name. Opaque to core; each driver reads its own (e.g. `nomad.meshx.co/constraint`).",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 316,
+        "pattern": "^(([a-z0-9][a-z0-9-]{0,61}[a-z0-9])(\\.[a-z0-9][a-z0-9-]{0,61}[a-z0-9])*/)?[A-Za-z0-9][A-Za-z0-9._-]{0,61}[A-Za-z0-9]$"
+      },
+      "additionalProperties": { "type": "string" }
+    },
+    "metadata": {
+      "description": "Score's metadata. Only `name` and `annotations` mean anything to core. Any other field (e.g. an app's `label`, `icon`, `accent`) is passed to every driver unread; the driver that declares it validates it.",
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": true,
+      "properties": {
+        "name": {
+          "description": "The package's name, unique per publisher: the catalog adds the publisher.",
+          "$ref": "#/$defs/dnsLabel"
+        },
+        "annotations": { "$ref": "#/$defs/annotations" }
+      }
+    },
+    "imageRef": {
+      "description": "Where the component's wasm comes from: `oci://` (the default when no scheme is given), `file://` (relative to the manifest) or `blob://`.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^((oci|file|blob)://)?[^\\s]+$"
+    },
+    "volumeMount": {
+      "type": "object",
+      "required": ["name", "mountPath"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "mountPath": {
+          "description": "Absolute path the guest sees the volume at, without `.` or `..`.",
+          "type": "string",
+          "pattern": "^/"
+        },
+        "readOnly": { "type": "boolean", "default": false }
+      }
+    },
+    "localResources": {
+      "description": "wash-runtime's local resources for a component or the service. `environment` and `config` values may hold `${resources.<name>.<output>}` placeholders.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "memoryLimitMb": { "type": "integer" },
+        "cpuLimit": { "type": "integer" },
+        "environment": {
+          "description": "`wasi:cli/environment` variables.",
+          "$ref": "#/$defs/stringMap"
+        },
+        "config": {
+          "description": "The app's own configuration, read by the guest through `wasi:config/store`. Driver settings go in workload `annotations` instead.",
+          "$ref": "#/$defs/stringMap"
+        },
+        "allowedHosts": {
+          "description": "Hosts outgoing HTTP may reach. Omitted allows any host; `[]` denies all.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "allowedIpNameLookups": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "allowedHostLoopbackPorts": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "volumeMounts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/volumeMount" }
+        }
+      }
+    },
+    "component": {
+      "type": "object",
+      "required": ["name", "image"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Unique in its workload. Also what another component of the workload imports it by.",
+          "type": "string",
+          "minLength": 1
+        },
+        "image": { "$ref": "#/$defs/imageRef" },
+        "poolSize": { "type": "integer" },
+        "maxInvocations": { "type": "integer" },
+        "maxConcurrency": {
+          "description": "How many calls one warm instance may serve at once. Unset or below 1 means one.",
+          "type": "integer"
+        },
+        "reclaimWindowSeconds": { "type": "integer" },
+        "reclaimMinInstances": { "type": "integer" },
+        "localResources": { "$ref": "#/$defs/localResources" }
+      }
+    },
+    "service": {
+      "description": "A long-running `wasi:cli/run` component, restarted when it exits.",
+      "type": "object",
+      "required": ["image"],
+      "additionalProperties": false,
+      "properties": {
+        "image": { "$ref": "#/$defs/imageRef" },
+        "maxRestarts": { "type": "integer", "minimum": 0 },
+        "localResources": { "$ref": "#/$defs/localResources" }
+      }
+    },
+    "binding": {
+      "description": "Binds a resource where a label can't: an import with no label (`!ref <name>`, which also names the entry after the resource), a resource imported twice, or a delivery export with its own label. `config` is what the WIT leaves to the binding (messaging subjects, intent filters, schedules); the resource's driver validates it.",
+      "type": "object",
+      "required": ["ref"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": { "$ref": "#/$defs/witLabel" },
+        "name": {
+          "description": "The import or export label the resource is bound to. Defaults to the resource's name.",
+          "$ref": "#/$defs/witLabel"
+        },
+        "config": {
+          "description": "Free-form; the resource's driver declares its schema.",
+          "type": "object"
+        }
+      }
+    },
+    "witInterface": {
+      "description": "A host interface that no resource stands for, passed to wash as written (e.g. `wasi:logging`).",
+      "type": "object",
+      "required": ["namespace", "package"],
+      "additionalProperties": false,
+      "properties": {
+        "namespace": { "$ref": "#/$defs/witLabel" },
+        "package": { "$ref": "#/$defs/witLabel" },
+        "interfaces": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/witLabel" },
+          "uniqueItems": true
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+        },
+        "name": { "type": "string", "minLength": 1 },
+        "config": { "$ref": "#/$defs/stringMap" }
+      }
+    },
+    "hostInterface": {
+      "oneOf": [
+        { "$ref": "#/$defs/binding" },
+        { "$ref": "#/$defs/witInterface" }
+      ]
+    },
+    "volume": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "hostPath": {
+          "type": "object",
+          "required": ["localPath"],
+          "additionalProperties": false,
+          "properties": { "localPath": { "type": "string", "minLength": 1 } }
+        },
+        "emptyDir": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "oneOf": [
+        { "required": ["hostPath"] },
+        { "required": ["emptyDir"] }
+      ]
+    },
+    "workload": {
+      "description": "A wash-runtime workload. Nothing in it says UI, HTTP or where it runs.",
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        { "required": ["components"] },
+        { "required": ["service"] }
+      ],
+      "properties": {
+        "type": {
+          "description": "Opaque to core: picks the workload driver, matched with the target and `class`. Omitted, the one driver whose capabilities accept the component's world is used; none or several is an error.",
+          "type": "string",
+          "minLength": 1,
+          "examples": ["app", "service", "hook", "provider"]
+        },
+        "class": { "type": "string", "minLength": 1 },
+        "annotations": { "$ref": "#/$defs/annotations" },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/component" }
+        },
+        "service": { "$ref": "#/$defs/service" },
+        "hostInterfaces": {
+          "description": "Only what the components' labels don't already say.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/hostInterface" }
+        },
+        "volumes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/volume" }
+        }
+      }
+    },
+    "resource": {
+      "description": "A Score-style resource. Its driver is matched by (type, target, class); `id` shares one resource across manifests.",
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "Opaque to core: picks the resource driver.",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "keyvalue", "cache", "records", "document", "graph", "search",
+            "queue", "messaging", "eventstream", "blobstore", "smtp", "workflow",
+            "http-server", "http-client", "secrets", "config", "intents", "schedule"
+          ]
+        },
+        "class": { "type": "string", "minLength": 1 },
+        "id": {
+          "description": "Shares the resource with every manifest that names the same `id`. They must agree on `type` and `params`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "params": {
+          "description": "Free-form; the driver declares its schema. Values may hold `${resources.<name>.<output>}` placeholders.",
+          "type": "object"
+        }
+      }
+    },
+    "transaction": {
+      "type": "object",
+      "required": ["resources"],
+      "additionalProperties": false,
+      "properties": {
+        "resources": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/witLabel" }
+        },
+        "isolation": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
