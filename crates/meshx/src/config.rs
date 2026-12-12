@@ -191,10 +191,6 @@ pub struct DevConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tls_ca_path: Option<PathBuf>,
 
-    /// Enable WASI WebGPU support in the dev environment. Only supported on non-Windows platforms.
-    #[serde(default)]
-    pub wasi_webgpu: bool,
-
     /// Offer `wasi:otel` to components, so they export their own spans, logs
     /// and metrics through meshx's OpenTelemetry exporters (`OTEL_*`).
     #[serde(default)]
@@ -227,13 +223,22 @@ pub const RETIRED_DEV_KEYS: [&str; 6] = [
     "host_interfaces",
 ];
 
+/// `dev.wasi_webgpu`: meshx no longer builds in `wasi:webgpu`, so the key is
+/// reported rather than rejected, and old configs keep loading.
+pub const RETIRED_WEBGPU_KEY: &str = "wasi_webgpu";
+
 impl DevConfig {
     /// One warning per `dev:` key that has no effect.
     pub fn unused_key_warnings(&self) -> Vec<String> {
         self.unused
             .keys()
             .map(|key| {
-                if RETIRED_DEV_KEYS.contains(&key.as_str()) {
+                if key == RETIRED_WEBGPU_KEY {
+                    format!(
+                        "dev.{key} has no effect: this version of meshx does not offer \
+                         wasi:webgpu"
+                    )
+                } else if RETIRED_DEV_KEYS.contains(&key.as_str()) {
                     format!(
                         "dev.{key} has no effect: `meshx dev` runs the workloads in its manifest \
                          file; declare components, services, volumes and host interfaces there"
@@ -541,7 +546,6 @@ pub fn example_config() -> Config {
             tls_cert_path: Some(PathBuf::from("certs/server.crt")),
             tls_key_path: Some(PathBuf::from("certs/server.key")),
             tls_ca_path: Some(PathBuf::from("certs/ca.crt")),
-            wasi_webgpu: false,
             wasi_otel: false,
             wasi_keyvalue_path: Some(PathBuf::from("./data/keyvalue")),
             wasi_blobstore_path: Some(PathBuf::from("./data/blobstore")),
@@ -598,8 +602,6 @@ dev:
   tls_cert_path: certs/server.crt
   tls_key_path: certs/server.key
   tls_ca_path: certs/ca.crt
-  # Enable WASI WebGPU (not supported on Windows)
-  wasi_webgpu: false
   # Offer wasi:otel, so components export telemetry through meshx's OTEL_* exporters
   wasi_otel: false
   # Filesystem storage, relative to the project directory. Unset, wasi:keyvalue
@@ -877,7 +879,7 @@ mod tests {
             ("bad.yaml", "build: [unclosed\n", "bad.yaml"),
             ("bad.json", "{\"build\": ", "bad.json"),
             ("bad.toml", "[build\ncommand = 1\n", "bad.toml"),
-            ("type.yaml", "dev:\n  wasi_webgpu: maybe\n", "type.yaml"),
+            ("type.yaml", "dev:\n  wasi_otel: maybe\n", "type.yaml"),
             (
                 "values.yaml",
                 "dev:\n  address: not-an-address\n  tls_cert_path: cert.pem\n",
@@ -1055,8 +1057,14 @@ mod tests {
         std::fs::write(&path, "dev:\n  service: true\n  wasi_webgpu: true\n").unwrap();
         let config = load_config_from_file(&path).unwrap();
         let dev = config.dev.unwrap();
-        assert!(dev.wasi_webgpu);
-        assert_eq!(dev.unused_key_warnings().len(), 1);
+        let warnings = dev.unused_key_warnings();
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("dev.wasi_webgpu has no effect")),
+            "{warnings:?}"
+        );
     }
 
     #[test]
