@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MeshX app metadata",
+  "description": "The `metadata` fields the `app` driver reads from a `meshx.co/v2` manifest, beside Score's `name` and `annotations`. The driver declares this schema as its `capabilities.metadata-schema`; core passes the fields through unread.",
+  "type": "object",
+  "properties": {
+    "label": {
+      "description": "The app's name as people see it (`Mail`).",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "icon": {
+      "$ref": "#/$defs/icon"
+    },
+    "accent": {
+      "$ref": "#/$defs/accent"
+    }
+  },
+  "$defs": {
+    "icon": {
+      "description": "The app's icon: a built-in icon name, or a file the package ships in `assets/icons/`.",
+      "oneOf": [
+        {
+          "description": "A built-in icon, by its Phosphor name (`snowflake`, `calendar-blank`). Shells draw it in the app's accent.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "maxLength": 64
+        },
+        {
+          "description": "A path in the package's files (`assets/icons/mail.svg`), drawn as is. The file is square, and either a PNG or a self-contained SVG: no scripts, event handler attributes, `<foreignObject>`, or references to anything outside the file. Shells refuse an icon that breaks these rules and show a generic one.",
+          "type": "string",
+          "pattern": "^assets/icons/[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*\\.(svg|png)$",
+          "maxLength": 200
+        }
+      ]
+    },
+    "accent": {
+      "description": "The app's accent colour: one of the palette's hues. A theme can restate each hue, so the accent follows the scheme.",
+      "enum": [
+        "red",
+        "orange",
+        "amber",
+        "yellow",
+        "lime",
+        "green",
+        "emerald",
+        "teal",
+        "cyan",
+        "sky",
+        "blue",
+        "indigo",
+        "violet",
+        "purple",
+        "fuchsia",
+        "pink",
+        "rose",
+        "slate",
+        "gray",
+        "zinc",
+        "neutral",
+        "stone"
+      ]
+    }
+  }
+}
