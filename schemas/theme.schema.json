@@ -1,0 +1,327 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MeshX theme",
+  "description": "A colour scheme a package ships as a file in `assets/themes/`. The shell's theme host reads every such file from installed apps and offers each scheme in its appearance settings next to the built-in ones. A theme restates some entries of the base palette for one mode; everything else, and every semantic token built on the palette, follows from the mode's base.",
+  "type": "object",
+  "required": [
+    "name",
+    "mode"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Where this schema is, for editors."
+    },
+    "name": {
+      "description": "The scheme's identifier: the mode, then one or more lowercase segments (`dark-nord`). A shell refuses a name that one of its built-in schemes already uses.",
+      "type": "string",
+      "pattern": "^(light|dark)(-[a-z0-9]+)+$",
+      "maxLength": 64
+    },
+    "mode": {
+      "description": "Whether the scheme is light or dark. A scheme is picked per mode.",
+      "enum": [
+        "light",
+        "dark"
+      ]
+    },
+    "label": {
+      "description": "The scheme's name in the picker (`Nord`).",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "hint": {
+      "description": "One line under the label (`Arctic, north-bluish; dark ground`).",
+      "type": "string",
+      "maxLength": 120
+    },
+    "tokens": {
+      "description": "Base palette entries this scheme restates, keyed as the shell's base palette nests them (`neutral.0`, `accent.solid`, `hue.sky.fg`). Entries left out keep the mode's base value.",
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "neutral.0",
+          "neutral.1",
+          "neutral.2",
+          "neutral.3",
+          "neutral.4",
+          "neutral.5",
+          "neutral.6",
+          "neutral.7",
+          "neutral.8",
+          "neutral.9",
+          "neutral.rule",
+          "neutral.rule-strong",
+          "neutral.rule-subtle",
+          "neutral.subtle-fill",
+          "neutral.fill",
+          "neutral.raised",
+          "neutral.raised-fill",
+          "neutral.control-border",
+          "neutral.control-border-subtle",
+          "neutral.skeleton",
+          "neutral.inverse-surface",
+          "neutral.control-fg",
+          "hue.red.fg",
+          "hue.red.emphasis",
+          "hue.red.accent",
+          "hue.red.status",
+          "hue.red.button",
+          "hue.red.on-button",
+          "hue.red.subtle",
+          "hue.orange.fg",
+          "hue.orange.emphasis",
+          "hue.orange.accent",
+          "hue.orange.status",
+          "hue.orange.button",
+          "hue.orange.on-button",
+          "hue.orange.subtle",
+          "hue.amber.fg",
+          "hue.amber.emphasis",
+          "hue.amber.accent",
+          "hue.amber.status",
+          "hue.amber.button",
+          "hue.amber.on-button",
+          "hue.amber.subtle",
+          "hue.yellow.fg",
+          "hue.yellow.emphasis",
+          "hue.yellow.accent",
+          "hue.yellow.status",
+          "hue.yellow.button",
+          "hue.yellow.on-button",
+          "hue.yellow.subtle",
+          "hue.lime.fg",
+          "hue.lime.emphasis",
+          "hue.lime.accent",
+          "hue.lime.status",
+          "hue.lime.button",
+          "hue.lime.on-button",
+          "hue.lime.subtle",
+          "hue.green.fg",
+          "hue.green.emphasis",
+          "hue.green.accent",
+          "hue.green.status",
+          "hue.green.button",
+          "hue.green.on-button",
+          "hue.green.subtle",
+          "hue.emerald.fg",
+          "hue.emerald.emphasis",
+          "hue.emerald.accent",
+          "hue.emerald.status",
+          "hue.emerald.button",
+          "hue.emerald.on-button",
+          "hue.emerald.subtle",
+          "hue.teal.fg",
+          "hue.teal.emphasis",
+          "hue.teal.accent",
+          "hue.teal.status",
+          "hue.teal.button",
+          "hue.teal.on-button",
+          "hue.teal.subtle",
+          "hue.cyan.fg",
+          "hue.cyan.emphasis",
+          "hue.cyan.accent",
+          "hue.cyan.status",
+          "hue.cyan.button",
+          "hue.cyan.on-button",
+          "hue.cyan.subtle",
+          "hue.sky.fg",
+          "hue.sky.emphasis",
+          "hue.sky.accent",
+          "hue.sky.status",
+          "hue.sky.button",
+          "hue.sky.on-button",
+          "hue.sky.subtle",
+          "hue.blue.fg",
+          "hue.blue.emphasis",
+          "hue.blue.accent",
+          "hue.blue.status",
+          "hue.blue.button",
+          "hue.blue.on-button",
+          "hue.blue.subtle",
+          "hue.indigo.fg",
+          "hue.indigo.emphasis",
+          "hue.indigo.accent",
+          "hue.indigo.status",
+          "hue.indigo.button",
+          "hue.indigo.on-button",
+          "hue.indigo.subtle",
+          "hue.violet.fg",
+          "hue.violet.emphasis",
+          "hue.violet.accent",
+          "hue.violet.status",
+          "hue.violet.button",
+          "hue.violet.on-button",
+          "hue.violet.subtle",
+          "hue.purple.fg",
+          "hue.purple.emphasis",
+          "hue.purple.accent",
+          "hue.purple.status",
+          "hue.purple.button",
+          "hue.purple.on-button",
+          "hue.purple.subtle",
+          "hue.fuchsia.fg",
+          "hue.fuchsia.emphasis",
+          "hue.fuchsia.accent",
+          "hue.fuchsia.status",
+          "hue.fuchsia.button",
+          "hue.fuchsia.on-button",
+          "hue.fuchsia.subtle",
+          "hue.pink.fg",
+          "hue.pink.emphasis",
+          "hue.pink.accent",
+          "hue.pink.status",
+          "hue.pink.button",
+          "hue.pink.on-button",
+          "hue.pink.subtle",
+          "hue.rose.fg",
+          "hue.rose.emphasis",
+          "hue.rose.accent",
+          "hue.rose.status",
+          "hue.rose.button",
+          "hue.rose.on-button",
+          "hue.rose.subtle",
+          "hue.slate.fg",
+          "hue.slate.emphasis",
+          "hue.slate.accent",
+          "hue.slate.status",
+          "hue.slate.button",
+          "hue.slate.on-button",
+          "hue.slate.subtle",
+          "hue.gray.fg",
+          "hue.gray.emphasis",
+          "hue.gray.accent",
+          "hue.gray.status",
+          "hue.gray.button",
+          "hue.gray.on-button",
+          "hue.gray.subtle",
+          "hue.zinc.fg",
+          "hue.zinc.emphasis",
+          "hue.zinc.accent",
+          "hue.zinc.status",
+          "hue.zinc.button",
+          "hue.zinc.on-button",
+          "hue.zinc.subtle",
+          "hue.neutral.fg",
+          "hue.neutral.emphasis",
+          "hue.neutral.accent",
+          "hue.neutral.status",
+          "hue.neutral.button",
+          "hue.neutral.on-button",
+          "hue.neutral.subtle",
+          "hue.stone.fg",
+          "hue.stone.emphasis",
+          "hue.stone.accent",
+          "hue.stone.status",
+          "hue.stone.button",
+          "hue.stone.on-button",
+          "hue.stone.subtle",
+          "accent.solid",
+          "accent.fg",
+          "accent.button",
+          "accent.on-button"
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/value"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "light"
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "then": {
+        "properties": {
+          "name": {
+            "pattern": "^light-"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "dark"
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "then": {
+        "properties": {
+          "name": {
+            "pattern": "^dark-"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "value": {
+      "description": "A palette entry: a colour or a reference, or an object when the entry needs a CSS expression the palette can't express.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/colour"
+        },
+        {
+          "$ref": "#/$defs/reference"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "value": {
+              "description": "The entry's colour. `transparent` when only `css` is given.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/colour"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ]
+            },
+            "css": {
+              "description": "A CSS expression used in place of `value`, such as a `color-mix(…)` hairline.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/colour"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "colour": {
+      "description": "A colour: hex, a number or percentage, or a colour function such as `oklch(…)` or `color-mix(in oklab, #eceff4 12%, transparent)`. No `;`, braces, quotes, `@`, `\\` or comments, and no function that loads something or reads the page (`url()`, `image()`, `attr()`, `env()` and the like), so a value can never leave its declaration. Shells also refuse unbalanced parentheses.",
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9#%.,()\\s/+_-]{1,200}$",
+      "not": {
+        "pattern": "\\b(?:[uU][rR][lL]|[iI][mM][aA][gG][eE]|[iI][mM][aA][gG][eE]-[sS][eE][tT]|[cC][rR][oO][sS][sS]-[fF][aA][dD][eE]|[eE][lL][eE][mM][eE][nN][tT]|[sS][rR][cC]|[aA][tT][tT][rR]|[eE][nN][vV]|[eE][xX][pP][rR][eE][sS][sS][iI][oO][nN])\\s*\\("
+      }
+    },
+    "reference": {
+      "description": "A reference to another palette entry (`{base.neutral.0}`) or to a Tailwind palette stop (`{tw.blue.500}`).",
+      "type": "string",
+      "pattern": "^\\{(?:base\\.[a-z0-9]+(?:[.-][a-z0-9]+)*|tw\\.[a-z]+(?:\\.[0-9]+)?)\\}$"
+    }
+  }
+}

@@ -3,7 +3,7 @@ name = "meshx_client"
 version = "0.0.1"
 authors = ["hello@meshx.co"]
 description = "MeshX Cloud API"
-license = "Apache 2.0"
+license = "Apache-2.0"
 edition = "2021"
 
 [lib]
