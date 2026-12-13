@@ -1,5 +1,5 @@
 //! Builds the wasm meshx embeds and leaves it in `OUT_DIR`:
-//! - the drivers (`drivers/`), one component per target, built for
+//! - the built-in driver (`drivers/`), one component for every type, built for
 //!   wasm32-unknown-unknown and turned into components, for
 //!   `meshx::render::builtin`;
 //! - the components meshx runs itself (`components/`), for wasm32-wasip2,
@@ -7,7 +7,7 @@
 //!
 //! This needs both targets (`rustup target add wasm32-unknown-unknown
 //! wasm32-wasip2`). To embed wasm built elsewhere instead, set
-//! `MESHX_PREBUILT_DRIVERS` to a directory holding `<target>.wasm` drivers and
+//! `MESHX_PREBUILT_DRIVERS` to a directory holding `<driver>.wasm` drivers and
 //! `<component>.wasm` components. Where the toolchain building meshx can't
 //! target wasm (a distribution's Rust), set `MESHX_DRIVERS_TOOLCHAIN` to a
 //! rustup toolchain that can, and the wasm builds with it.
@@ -16,9 +16,9 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The driver crates, by directory under `drivers/`: one per target. The
-/// crate under `<dir>` is `meshx-<dir>-drivers`.
-const DRIVERS: &[&str] = &["local"];
+/// The driver crates, by directory under `drivers/`. The crate under `<dir>`
+/// is `meshx-<dir>-drivers`.
+const DRIVERS: &[&str] = &["builtin"];
 
 /// The components under `components/`, by package name.
 const COMPONENTS: &[&str] = &["app-registry"];

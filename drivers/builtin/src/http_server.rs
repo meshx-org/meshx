@@ -78,7 +78,8 @@ impl HttpServer {
         let mut messages = Vec::new();
         if !params.paths.is_empty() || !params.methods.is_empty() {
             messages.push(info(format!(
-                "locally every path and method on {host} reaches the workload"
+                "every path and method on {host} reaches the workload: `paths` and \
+                 `methods` aren't enforced by meshx's runtime"
             )));
         }
         Ok(ProvisionResult {

@@ -228,8 +228,6 @@ impl CliCommand for DevCommand {
         }
         info!(manifests = ?manifest_paths, "watching for updates");
 
-        let mut running = HashMap::new();
-
         // Storage paths: CLI flag, then config (relative to the project), then
         // a folder in the meshx data directory.
         let blobstore_root = self
@@ -258,12 +256,18 @@ impl CliCommand for DevCommand {
             }),
             _ => None,
         };
-        let RunningHost {
-            host,
-            router,
-            scheme: protocol,
-        } = dev_host::start(HostOptions {
-            http_addr: http_socket,
+        let files_address = match &self.files_address {
+            Some(address) => Some(
+                address
+                    .parse()
+                    .with_context(|| format!("invalid files address '{address}'"))?,
+            ),
+            None => None,
+        };
+        let project = project_key(project_dir);
+        let mut runtime = Runtime::start(RuntimeOptions {
+            http: http_socket,
+            files: files_address,
             tls,
             keyvalue_path: dev_config
                 .wasi_keyvalue_path
@@ -272,41 +276,25 @@ impl CliCommand for DevCommand {
             blobstore_root: blobstore_root.clone(),
             wasi_otel: dev_config.wasi_otel,
             meters: ctx.meters(),
+            data_dir: ctx.data_dir(),
+            project: project.clone(),
         })
         .await?;
-
-        let files_socket = match &self.files_address {
-            Some(address) => address
-                .parse()
-                .with_context(|| format!("invalid files address '{address}'"))?,
-            None => LocalInputs::default_files_address(http_socket),
-        };
-        let files = Files::default();
-        let files_socket = files.listen(files_socket).await?;
         let state_path = state_path(&ctx.data_dir(), project_dir);
-        let project = project_key(project_dir);
         let inputs = LocalInputs {
             http: http_socket,
-            tls: protocol == "https",
-            files: files_socket,
+            tls: runtime.protocol == "https",
+            files: runtime.files_socket,
             blobstore_root,
             records_root: ctx.data_dir().join(DEV_RECORDS_DIR).join(&project),
             seed: load_seed(&state_path),
         };
 
-        // The app catalog runs before any app is rendered into it.
-        let install_token = dev_catalog::install_token();
-        let registry = dev_catalog::workload(&ctx.data_dir(), &project, &install_token)?;
-        let registry_id = workload_start(host.as_ref(), &router, registry)
-            .await
-            .context("failed to start the app registry")?;
-        let mut catalog = Installer::new(http_socket, inputs.tls, install_token)?;
-
         let mut session = Session::new(manifest_paths.clone(), &inputs, state_path)
             .await?
             .with_overrides(overrides);
         match session.render().await {
-            Ok(applied) => apply(&host, &router, &files, &mut catalog, &mut running, applied).await,
+            Ok(applied) => runtime.apply(applied).await,
             Err(e) => error!("failed to render the manifests: {e:#}"),
         }
 
@@ -329,9 +317,7 @@ impl CliCommand for DevCommand {
         tokio::pin!(stopped);
 
         info!("development session started successfully");
-        info!(address = %format!("{protocol}://{http_addr}"), "listening for HTTP requests");
-        info!(address = %format!("http://{files_socket}"), "serving app components and files");
-        info!(address = %catalog.url(), "serving the app catalog");
+        runtime.log_addresses(&http_addr);
         info!("watching the manifests for changes (Ctrl+C or SIGTERM to stop)...");
 
         loop {
@@ -360,7 +346,7 @@ impl CliCommand for DevCommand {
                             }
                             info!("manifest changed, reloading");
                             match session.render().await {
-                                Ok(applied) => apply(&host, &router, &files, &mut catalog, &mut running, applied).await,
+                                Ok(applied) => runtime.apply(applied).await,
                                 Err(e) => error!("failed to render the manifests: {e:#}"),
                             }
                         }
@@ -370,8 +356,7 @@ impl CliCommand for DevCommand {
             }
         }
 
-        stop_all(&host, &router, &mut running).await;
-        stop(host.as_ref(), &registry_id).await;
+        runtime.stop().await;
 
         Ok(CommandOutput::ok(
             "Development command executed successfully".to_string(),
@@ -380,19 +365,107 @@ impl CliCommand for DevCommand {
     }
 }
 
-/// Run, serve and catalog what a render asked for.
-async fn apply(
-    host: &impl HostApi,
-    router: &DevRouter,
-    files: &Files,
-    catalog: &mut Installer,
-    running: &mut HashMap<WorkloadKey, RunningWorkload>,
-    applied: Applied,
-) {
-    debug!("rendered {:?}", applied);
-    files.set(applied.served);
-    reconcile(host, router, running, applied.workloads).await;
-    catalog.apply(&applied.catalog).await;
+/// How to start a [`Runtime`].
+pub(crate) struct RuntimeOptions {
+    pub http: std::net::SocketAddr,
+    /// Where to serve apps' components and files; by default the HTTP
+    /// address's next port.
+    pub files: Option<std::net::SocketAddr>,
+    pub tls: Option<TlsPaths>,
+    pub keyvalue_path: Option<PathBuf>,
+    pub blobstore_root: PathBuf,
+    pub wasi_otel: bool,
+    pub meters: wash_runtime::observability::MeterKind,
+    /// Where the app catalog keeps its data, under `project`.
+    pub data_dir: PathBuf,
+    pub project: String,
+}
+
+/// What runs a render's output, for `meshx dev` and `meshx run`: the host,
+/// the files listener, the app catalog and the workloads started so far.
+pub(crate) struct Runtime {
+    host: std::sync::Arc<wash_runtime::host::Host>,
+    router: DevRouter,
+    files: Files,
+    catalog: Installer,
+    registry_id: String,
+    running: HashMap<WorkloadKey, RunningWorkload>,
+    /// `http` or `https`.
+    pub protocol: &'static str,
+    pub files_socket: std::net::SocketAddr,
+}
+
+impl Runtime {
+    /// Start the host, serve files, and start the app catalog, which runs
+    /// before any app is rendered into it.
+    pub(crate) async fn start(options: RuntimeOptions) -> anyhow::Result<Self> {
+        let tls = options.tls.is_some();
+        let RunningHost {
+            host,
+            router,
+            scheme: protocol,
+        } = dev_host::start(HostOptions {
+            http_addr: options.http,
+            tls: options.tls,
+            keyvalue_path: options.keyvalue_path,
+            blobstore_root: options.blobstore_root,
+            wasi_otel: options.wasi_otel,
+            meters: options.meters,
+        })
+        .await?;
+
+        let files = Files::default();
+        let files_socket = files
+            .listen(
+                options
+                    .files
+                    .unwrap_or_else(|| LocalInputs::default_files_address(options.http)),
+            )
+            .await?;
+
+        let install_token = dev_catalog::install_token();
+        let registry = dev_catalog::workload(&options.data_dir, &options.project, &install_token)?;
+        let registry_id = workload_start(host.as_ref(), &router, registry)
+            .await
+            .context("failed to start the app registry")?;
+        let catalog = Installer::new(options.http, tls, install_token)?;
+        Ok(Self {
+            host,
+            router,
+            files,
+            catalog,
+            registry_id,
+            running: HashMap::new(),
+            protocol,
+            files_socket,
+        })
+    }
+
+    /// Run, serve and catalog what a render asked for.
+    pub(crate) async fn apply(&mut self, applied: Applied) {
+        debug!("rendered {:?}", applied);
+        self.files.set(applied.served);
+        reconcile(
+            self.host.as_ref(),
+            &self.router,
+            &mut self.running,
+            applied.workloads,
+        )
+        .await;
+        self.catalog.apply(&applied.catalog).await;
+    }
+
+    pub(crate) fn log_addresses(&self, http_addr: &str) {
+        info!(address = %format!("{}://{http_addr}", self.protocol), "listening for HTTP requests");
+        info!(address = %format!("http://{}", self.files_socket), "serving app components and files");
+        info!(address = %self.catalog.url(), "serving the app catalog");
+    }
+
+    /// Stop every workload, the app catalog included.
+    pub(crate) async fn stop(mut self) {
+        stop_all(self.host.as_ref(), &self.router, &mut self.running).await;
+        stop(self.host.as_ref(), &self.registry_id).await;
+    }
 }
 
 /// Stop every workload this session started and drop their secrets.

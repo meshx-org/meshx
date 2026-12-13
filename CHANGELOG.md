@@ -28,6 +28,12 @@ advisory or CVE IDs, so you can tell whether you need to upgrade.
 - `meshx render` runs drivers over manifests for a target (`--target`, `local`
   by default) and shows or writes (`--out-dir`) what the target would apply.
   `--driver` adds driver components, which take precedence over built-in ones.
+- `meshx render --target compose --out-dir <dir>` writes a Docker Compose
+  project: a `meshx` service that runs the render with the new `meshx run`,
+  plus Postgres for `records` and NATS for `messaging`. The project holds
+  copies of the `file://` components and app files it uses; secrets are
+  passed through from the environment or mounted, never copied. Drivers add
+  backing services with the new `compose-service` artifact kind.
 - `meshx dev` and `meshx render` apply overrides: partial manifests merged in
   with JSON Merge Patch. A manifest's `<name>.overrides.yaml` beside it applies
   when it exists, and `--overrides <file>` applies a file to the app its

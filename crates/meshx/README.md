@@ -149,8 +149,9 @@ Drivers turn a manifest into what a target runs. A driver is a component that
 implements `meshx:driver@0.1.0`
 ([`package.wit`](../../wit/driver/package.wit)); meshx runs it sandboxed,
 with no network or files. One driver can serve many types, each described
-with its own params, outputs and interfaces. For the `local` target, the one
-`meshx dev` runs, meshx has one built in that serves these types:
+with its own params, outputs and interfaces. meshx has one built in, which
+serves these types for the `local` target that `meshx dev` runs (and for
+`compose`, below):
 
 | Type            | Kind     | Locally                                                         |
 | --------------- | -------- | --------------------------------------------------------------- |
@@ -176,6 +177,36 @@ data stays between sessions; `meshx config cleanup --dev-data` removes it.
 
 `meshx render` shows what the drivers make of your manifests without running
 anything; `--out-dir` writes it out, and `--driver` tries a driver of your own.
+
+### Docker Compose
+
+`meshx dev` is the quick loop. To run the same manifests as a Docker Compose
+project instead, with real backing services, render them for `compose`:
+
+```sh
+meshx render --target compose --out-dir deploy/ meshx.yaml other/meshx.yaml
+cd deploy && docker compose up
+```
+
+`deploy/compose.yaml` has a `meshx` service, which runs the render with
+`meshx run` (the same host, app catalog and file server as `meshx dev`, on
+ports 8080 and 8081), and a service per backend the render needs:
+
+| Type        | In the Compose project                                               |
+| ----------- | -------------------------------------------------------------------- |
+| `records`   | a schema per resource in one `postgres` service, kept in a volume    |
+| `messaging` | a `nats` service                                                     |
+| `blobstore` | a directory per resource in the `meshx` service's data volume        |
+| the rest    | as for `local`, in the `meshx` service                               |
+
+`deploy/meshx/` holds the render and copies of the `file://` components and
+app files it uses, so the folder runs wherever Docker does. Secrets aren't
+copied: an `egress-secret` with `fromEnv` passes the variable through from
+the shell that runs `docker compose`, and one with `fromFile` is mounted
+read-only. The project is plain Compose: add services or a
+`compose.override.yaml` as you like, but rendering again overwrites
+`compose.yaml` and `meshx/`. `--image` picks the meshx image the project runs.
+`hostPath` volumes aren't supported for `compose` yet.
 
 ### Overrides
 

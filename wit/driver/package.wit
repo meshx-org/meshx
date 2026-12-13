@@ -418,6 +418,11 @@ interface types {
   ///   handles, for the target to install in its app catalog.
   /// - `wash-workload`: `content` is a workload as JSON, in the form of
   ///   `workload-request.spec`, for the target to run on a wasmCloud host.
+  /// - `compose-service`: `content` is a fragment of a Compose file as JSON,
+  ///   of the form `{"services": {...}, "volumes": {...}}`, for a target that
+  ///   writes a Docker Compose project. The target merges every fragment into
+  ///   one project: fragments that name the same service or volume MUST
+  ///   define it identically, so that resources can share a container.
   /// - `egress-secret`: `content` is the resource's params as JSON, with
   ///   `placeholder` added. Workloads of the applications that declare the
   ///   resource send the placeholder; the target puts the secret in its

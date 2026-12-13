@@ -27,9 +27,13 @@ pub struct RenderCommand {
     /// `<name>.overrides.yaml`. May be given more than once.
     #[arg(long = "overrides", value_name = "FILE")]
     pub overrides: Vec<PathBuf>,
-    /// The target to render for. `local` is what `meshx dev` runs.
+    /// The target to render for. `local` is what `meshx dev` runs;
+    /// `compose` writes a Docker Compose project to `--out-dir`.
     #[arg(long, default_value = "local")]
     pub target: String,
+    /// For `compose`, the meshx image the project runs.
+    #[arg(long, value_name = "IMAGE", default_value = crate::render::compose::IMAGE)]
+    pub image: String,
     /// A driver component to use as well as the built-in ones. It takes
     /// precedence over a built-in driver for the same type.
     #[arg(long = "driver", value_name = "PATH")]
@@ -65,10 +69,18 @@ impl CliCommand for RenderCommand {
             }
             _ => State::default(),
         };
-        let mut inputs = if self.target == "local" {
-            local_inputs(ctx)
-        } else {
-            Map::new()
+        let compose = self.target == "compose";
+        ensure!(
+            !compose || self.out_dir.is_some(),
+            "`--target compose` writes a Compose project: give it a directory with `--out-dir`"
+        );
+        let mut inputs = match self.target.as_str() {
+            "local" => local_inputs(ctx),
+            "compose" => {
+                let dir = self.out_dir.as_deref().unwrap_or(Path::new("."));
+                crate::render::compose::inputs(crate::render::compose::seed(dir).await?)
+            }
+            _ => Map::new(),
         };
         for input in &self.inputs {
             let (key, value) = input
@@ -93,8 +105,12 @@ impl CliCommand for RenderCommand {
                 .await
                 .with_context(|| format!("failed to write '{}'", path.display()))?;
         }
-        if let Some(dir) = &self.out_dir {
-            write_output(dir, &rendered).await?;
+        match &self.out_dir {
+            Some(dir) if compose => {
+                crate::render::compose::write(dir, &rendered, &self.image).await?
+            }
+            Some(dir) => write_output(dir, &rendered).await?,
+            None => {}
         }
         Ok(CommandOutput::ok(
             text(&rendered, self.out_dir.as_deref()),

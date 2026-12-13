@@ -13,24 +13,35 @@ pub use meshx::driver::types::*;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-/// The target these drivers render for.
-pub const TARGET: &str = "local";
+/// The targets these drivers render for.
+pub const TARGETS: &[&str] = &["local", "compose"];
 
-/// The inputs `meshx dev` gives every local driver.
+/// A target these drivers render for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// What `meshx dev` runs: everything on its host and the local disk.
+    Local,
+    /// A Docker Compose project, which `meshx render --target compose`
+    /// writes: the meshx container, and a container per backing service.
+    Compose,
+}
+
+/// The inputs meshx gives the drivers: for `local`, about the `meshx dev`
+/// session; for `compose`, about the `meshx` container.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Inputs {
-    /// Where `meshx dev` takes HTTP requests for workloads, as `host:port`.
+    /// Where the runtime takes HTTP requests for workloads, as `host:port`.
     pub address: Option<String>,
     /// `http` or `https`.
     pub scheme: Option<String>,
-    /// Where `meshx dev` serves components and files, as a URL.
+    /// Where the runtime serves components and files, as a URL.
     pub files_url: Option<String>,
-    /// The directory `meshx dev` keeps blobs in.
+    /// The directory the runtime keeps blobs in.
     pub blobstore_root: Option<String>,
-    /// The directory `meshx dev` keeps `records` databases in.
+    /// The directory `meshx dev` keeps `records` databases in (`local` only).
     pub records_root: Option<String>,
-    /// A random value `meshx dev` keeps for the environment, so placeholders
+    /// A random value meshx keeps for the environment, so placeholders
     /// are unguessable but stable.
     pub seed: Option<String>,
 }
@@ -51,11 +62,11 @@ pub fn inputs_schema() -> String {
     .to_string()
 }
 
-/// The capabilities of a driver for the `local` target serving `types`.
+/// The capabilities of a driver serving `types` for every target.
 pub fn capabilities(types: Vec<TypeCapabilities>) -> Capabilities {
     Capabilities {
         types,
-        targets: vec![TARGET.into()],
+        targets: TARGETS.iter().map(|t| (*t).into()).collect(),
         inputs_schema: inputs_schema(),
     }
 }
@@ -90,16 +101,31 @@ pub fn ready() -> ProvisionResult {
     }
 }
 
-/// Refuse any target but `local`.
-pub fn check_target(context: &DeploymentContext) -> Result<(), DriverError> {
-    if context.target == TARGET {
-        Ok(())
-    } else {
-        Err(DriverError::UnsupportedTarget(format!(
-            "this driver renders for `{TARGET}`, not `{}`",
-            context.target
-        )))
+/// The request's target, refusing one these drivers don't render for.
+pub fn target(context: &DeploymentContext) -> Result<Target, DriverError> {
+    match context.target.as_str() {
+        "local" => Ok(Target::Local),
+        "compose" => Ok(Target::Compose),
+        other => Err(DriverError::UnsupportedTarget(format!(
+            "this driver renders for {}, not `{other}`",
+            TARGETS
+                .iter()
+                .map(|t| format!("`{t}`"))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        ))),
     }
+}
+
+/// Refuse a target these drivers don't render for.
+pub fn check_target(context: &DeploymentContext) -> Result<(), DriverError> {
+    target(context).map(|_| ())
+}
+
+/// A `compose-service` artifact: a fragment of a Compose file, with
+/// `services` and `volumes`, that the target merges into its own.
+pub fn compose_artifact(name: &str, fragment: &Value) -> Artifact {
+    json_artifact("compose-service", name, fragment)
 }
 
 /// Parse a JSON document a field at a time, as `invalid-*` problems.

@@ -399,6 +399,9 @@ pub(crate) async fn apply(rendered: &Rendered) -> anyhow::Result<Applied> {
                         uid,
                     )?;
                 }
+                // The Compose project runs the backing services; the meshx
+                // container runs everything else.
+                "compose-service" => {}
                 "served-content" => serve(
                     artifact.name.clone(),
                     Served::Content {

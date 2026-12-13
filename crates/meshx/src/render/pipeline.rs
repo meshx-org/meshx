@@ -349,7 +349,7 @@ pub struct Rendered {
     pub state: State,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     Resource,
@@ -1918,5 +1918,75 @@ resources:
             format!("{err:#}").contains("none of the manifests"),
             "{err:#}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_compose_render_is_a_project_meshx_run_can_apply() -> anyhow::Result<()> {
+        let manifest =
+            format!("{MANIFEST}  content: {{ type: records }}\n  bus: {{ type: messaging }}\n");
+        let (dir, package) = setup(&manifest).await?;
+        std::fs::create_dir_all(dir.path().join("assets"))?;
+        std::fs::write(dir.path().join("assets/index.html"), "<p>shop</p>")?;
+        let options = Options {
+            target: "compose".into(),
+            inputs: Value::Object(super::super::compose::inputs("test".into())),
+            ..Options::default()
+        };
+        let rendered = render(&[package], &drivers().await?, &options, &State::default()).await?;
+
+        let out = tempfile::tempdir()?;
+        super::super::compose::write(out.path(), &rendered, "meshx:test").await?;
+        let text = std::fs::read_to_string(out.path().join("compose.yaml"))?;
+        let compose: Value = serde_yaml_ng::from_str(&text)?;
+        let services: Vec<&String> = compose["services"].as_object().unwrap().keys().collect();
+        assert_eq!(services, ["meshx", "nats", "postgres"]);
+        let meshx = &compose["services"]["meshx"];
+        assert_eq!(meshx["image"], "meshx:test");
+        // The secret's variable passes through; its value is never written.
+        assert_eq!(meshx["environment"], json!(["SHOP_TOKEN"]));
+        assert_eq!(
+            meshx["depends_on"]["postgres"]["condition"],
+            "service_healthy"
+        );
+        assert!(compose["volumes"].get("postgres-data").is_some());
+        let components = std::fs::read_dir(out.path().join("meshx/components"))?.count();
+        assert_eq!(components, 2);
+        assert!(
+            out.path()
+                .join("meshx/packages")
+                .read_dir()?
+                .flatten()
+                .any(|p| p.path().join("assets/index.html").is_file())
+        );
+
+        // What the container runs: the bundle applies as a dev render does,
+        // from the copies.
+        let bundle = super::super::compose::Bundle::read(&out.path().join("meshx"))
+            .await?
+            .into_rendered()?;
+        let applied = crate::dev_render::apply(&bundle).await?;
+        // The server runs; the app's UI is served to the shell.
+        assert_eq!(applied.workloads.len(), 1);
+        assert!(applied.served.values().any(|s| matches!(
+            s,
+            crate::dev_files::Served::File { path, .. }
+                if path.starts_with("/meshx/components/")
+        )));
+        for workload in &applied.workloads {
+            for component in &workload.spec.components {
+                assert!(
+                    component.image.starts_with("file:///meshx/components/"),
+                    "{}",
+                    component.image
+                );
+            }
+        }
+        let content = rendered
+            .subjects
+            .iter()
+            .find(|s| s.uid == "shop/content")
+            .unwrap();
+        assert_eq!(content.artifacts[0].kind, "compose-service");
+        Ok(())
     }
 }

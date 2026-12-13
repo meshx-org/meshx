@@ -1,6 +1,7 @@
-//! The driver for the `local` target, the one `meshx dev` runs: one component
-//! for every type meshx ships. Each type is a module; this dispatches on the
-//! subject's type.
+//! meshx's built-in driver: one component for every type meshx ships, for the
+//! `local` target that `meshx dev` runs and the `compose` target. Each type is
+//! a module; this dispatches on the subject's type, and a module branches on
+//! the target only where the targets differ.
 
 use common::*;
 

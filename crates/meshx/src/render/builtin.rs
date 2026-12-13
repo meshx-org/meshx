@@ -1,11 +1,11 @@
-//! The drivers meshx ships: one component per target. `local`, the one
-//! `meshx dev` runs, serves every type meshx knows. Their sources are in
-//! `drivers/`; build.rs builds and embeds them.
+//! The driver meshx ships: one component serving every type meshx knows, for
+//! the `local` target that `meshx dev` runs and the `compose` target. Its
+//! source is in `drivers/`; build.rs builds and embeds it.
 
-/// Each built-in driver, by name, as a component: one per target.
+/// Each built-in driver, by name, as a component.
 pub const DRIVERS: &[(&str, &[u8])] = &[(
-    "local",
-    include_bytes!(concat!(env!("OUT_DIR"), "/local.wasm")),
+    "builtin",
+    include_bytes!(concat!(env!("OUT_DIR"), "/builtin.wasm")),
 )];
 
 #[cfg(test)]
@@ -19,7 +19,7 @@ mod tests {
         for (name, bytes) in DRIVERS {
             let driver = host.load(*name, bytes.to_vec()).await?;
             let capabilities = driver.describe().await?;
-            assert_eq!(capabilities.targets, [*name], "{name}");
+            assert_eq!(capabilities.targets, ["local", "compose"], "{name}");
             serde_json::from_str::<serde_json::Value>(&capabilities.inputs_schema)?;
             let mut seen = std::collections::BTreeSet::new();
             for ty in &capabilities.types {
@@ -31,8 +31,8 @@ mod tests {
                 serde_json::from_str::<serde_json::Value>(&ty.params_schema)?;
             }
         }
-        let local = host.load("local", DRIVERS[0].1.to_vec()).await?;
-        let types: Vec<String> = local
+        let builtin = host.load("builtin", DRIVERS[0].1.to_vec()).await?;
+        let types: Vec<String> = builtin
             .describe()
             .await?
             .types
