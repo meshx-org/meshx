@@ -17,15 +17,27 @@ advisory or CVE IDs, so you can tell whether you need to upgrade.
 - `meshx inspect` shows a component's WIT imports and exports.
 - `meshx oci` pushes and pulls Wasm components to and from OCI registries.
 - `meshx wit` manages WIT dependencies.
-- `meshx dev` runs a manifest's workloads locally, reloading them when the
-  manifest changes.
+- `meshx dev` runs manifests locally, reloading when one changes. It renders
+  them with meshx's built-in `local` drivers and applies the result: services
+  run on its host, egress secrets bind to their application's workloads, and
+  apps' components, files and catalog entries are served on a files listener
+  (`--files-address`, by default the next port). Several manifests can run
+  together and share resources by `id`.
+- `meshx render` runs drivers over manifests for a target (`--target`, `local`
+  by default) and shows or writes (`--out-dir`) what the target would apply.
+  `--driver` adds driver components, which take precedence over built-in ones.
 - `meshx deploy` deploys a manifest to MeshX Cloud.
 - Manifests use `apiVersion: meshx.co/v2`, described by
   `schemas/manifest-v2.schema.json`: wash-runtime workloads by name, and
   Score-style resources whose outputs a workload reads as
-  `${resources.<name>.<output>}`. `meshx dev` reads `meshx.yaml` by default and
-  provisions `egress-secret` resources: a component gets a placeholder, and the
-  host sends the real value only to the secret's destinations.
+  `${resources.<name>.<output>}`, and binds with `!ref`. One manifest is one
+  package; a package's `metadata` is checked against the schemas its drivers
+  declare.
+- Built-in drivers for the `local` target: `service`, `app`, `intents`,
+  `http-server`, `http-client`, `blobstore`, `messaging` and `egress-secret`.
+  `records` and `schedule` have no local driver yet. With an `egress-secret`,
+  a component gets a placeholder, and the host sends the real value only to
+  the secret's destinations.
 - The `meshx` library runs render drivers (`meshx::driver`): components that
   implement `meshx:driver@0.1.0` and render a manifest's resources and
   workloads for a target. Each call gets a fresh instance with a time and

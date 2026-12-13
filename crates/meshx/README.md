@@ -97,12 +97,13 @@ Note: This quickstart requires the [Rust toolchain](https://www.rust-lang.org/to
 | `meshx completion` | Generate shell completions                                  |
 | `meshx config`     | View and manage meshx configuration                         |
 | `meshx deploy`     | Deploy a manifest to MeshX Cloud                            |
-| `meshx dev`        | Start a development server for a Wasm component             |
+| `meshx dev`        | Run manifests locally, reloading them when they change      |
 | `meshx doctor`     | Check the health of your meshx installation and environment |
 | `meshx host`       | Run a host that takes workloads from a controller           |
 | `meshx inspect`    | Show a component's WIT imports and exports                  |
 | `meshx new`        | Create a new project from a template or git repository      |
 | `meshx oci`        | Push or pull Wasm components to or from an OCI registry     |
+| `meshx render`     | Show what drivers render from manifests for a target        |
 | `meshx update`     | Update MeshX to the latest version                          |
 | `meshx wit`        | Manage WIT dependencies                                     |
 
@@ -110,7 +111,7 @@ _Run `meshx --help` or `meshx <command> --help` for detailed usage information._
 
 ## The manifest
 
-`meshx dev` and `meshx deploy` read a `meshx.co/v2` manifest, `meshx.yaml` by
+`meshx dev`, `meshx render` and `meshx deploy` read a `meshx.co/v2` manifest, `meshx.yaml` by
 default. Workloads are wash-runtime workloads. Resources are
 [Score](https://docs.score.dev/)-style, and a workload reads a resource's
 outputs as `${resources.<name>.<output>}`:
@@ -139,10 +140,33 @@ resources:
 describes the format; point your editor's YAML support at it to check a
 manifest as you write it. `file://` paths are relative to the manifest.
 
-`meshx dev` provisions `egress-secret` resources: the component gets a
-placeholder, and the host puts the real value into outgoing requests to the
-listed `destinations` only. It doesn't provision other resource types or
-bindings (`!ref`) yet.
+A workload binds a resource's interfaces with `!ref <resource>` in
+`hostInterfaces`, or `{ref: <resource>, name: <label>}` for a labeled import.
+
+### Drivers
+
+Drivers turn a manifest into what a target runs. A driver is a component that
+implements `meshx:driver@0.1.0`
+([`package.wit`](../meshx-driver/wit/package.wit)); meshx runs it sandboxed,
+with no network or files. For the `local` target, the one `meshx dev` runs,
+meshx has drivers built in:
+
+| Type            | Kind     | Locally                                                         |
+| --------------- | -------- | --------------------------------------------------------------- |
+| `service`       | workload | runs on the dev host                                            |
+| `app`           | workload | served for a shell: components, files and a catalog entry       |
+| `http-server`   | resource | `wasi:http` ingress at `<app>.localhost`; outputs `url`, `host` |
+| `http-client`   | resource | outgoing `wasi:http`; outputs the `url` it is given             |
+| `blobstore`     | resource | `wasi:blobstore`, a directory per resource                      |
+| `messaging`     | resource | `wasmcloud:messaging`, in memory                                |
+| `intents`       | resource | serves the routes of the apps that bind it                      |
+| `egress-secret` | resource | a placeholder; the host sends the value only to `destinations`  |
+
+A workload without `type` gets the driver that accepts what its components
+export. `records` and `schedule` have no local driver yet.
+
+`meshx render` shows what the drivers make of your manifests without running
+anything; `--out-dir` writes it out, and `--driver` tries a driver of your own.
 
 ### Shell Completion
 
