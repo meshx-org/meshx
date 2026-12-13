@@ -7,23 +7,24 @@
 use common::*;
 use serde_json::json;
 
-struct Records;
+pub struct Records;
 
-impl Guest for Records {
-    fn describe() -> Capabilities {
-        Capabilities {
-            resource_types: vec!["records".into()],
+impl Records {
+    pub fn describe() -> TypeCapabilities {
+        TypeCapabilities {
+            name: "records".into(),
+            kind: SubjectKind::Resource,
             provides: vec![
                 "meshx:query/schema".into(),
                 "meshx:query/store".into(),
                 "meshx:query/requirements".into(),
             ],
             params_schema: json!({"type": "object", "additionalProperties": false}).to_string(),
-            ..capabilities()
+            ..type_capabilities()
         }
     }
 
-    async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
+    pub async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
         check_target(&request.context)?;
         let inputs = inputs(&request)?;
         let root = required(&inputs.records_root, "recordsRoot")?;
@@ -52,8 +53,4 @@ impl Guest for Records {
             ..ready()
         })
     }
-
-    render_only!();
 }
-
-common::export!(Records with_types_in common);

@@ -16,12 +16,13 @@ use serde_json::{Map, Value, json};
 /// The workload annotation that names the handler's layout.
 const LAYOUT: &str = "app.meshx.co/layout";
 
-struct App;
+pub struct App;
 
-impl Guest for App {
-    fn describe() -> Capabilities {
-        Capabilities {
-            workload_types: vec!["app".into()],
+impl App {
+    pub fn describe() -> TypeCapabilities {
+        TypeCapabilities {
+            name: "app".into(),
+            kind: SubjectKind::Workload,
             // A shell mounts an app through its app-component export, so a
             // workload that exports one is an app without saying so.
             accepts_exports: vec!["*/app-component".into()],
@@ -29,11 +30,11 @@ impl Guest for App {
             // launch.
             provides: vec!["*".into()],
             metadata_schema: Some(include_str!("../../../schemas/app-metadata.schema.json").into()),
-            ..capabilities()
+            ..type_capabilities()
         }
     }
 
-    async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
+    pub async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
         check_target(&request.context)?;
         let inputs = inputs(&request)?;
         let files_url = required(&inputs.files_url, "filesUrl")?;
@@ -104,8 +105,6 @@ impl Guest for App {
             ..ready()
         })
     }
-
-    render_only!();
 }
 
 /// The `app` object of the catalog entry. The metadata schema has already
@@ -193,10 +192,7 @@ fn endpoints(workload: &WorkloadRequest) -> Vec<Value> {
 /// `http://localhost@evil.example` is evil.example to every URL parser.
 fn first_party(origin: &str) -> bool {
     let rest = origin.split_once("://").map_or(origin, |(_, r)| r);
-    let authority = rest
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default();
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     if authority.contains('@') {
         return false;
     }
@@ -206,5 +202,3 @@ fn first_party(origin: &str) -> bool {
     };
     host == "localhost" || host.ends_with(".localhost") || host == "127.0.0.1" || host == "::1"
 }
-
-common::export!(App with_types_in common);

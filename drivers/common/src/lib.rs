@@ -1,4 +1,4 @@
-//! What the local drivers share: the `meshx:driver` bindings and helpers.
+//! What meshx's built-in drivers share: the `meshx:driver` bindings and helpers.
 
 wit_bindgen::generate!({
     path: "../../wit/driver",
@@ -51,16 +51,24 @@ pub fn inputs_schema() -> String {
     .to_string()
 }
 
-/// Capabilities with nothing declared, to fill in.
-pub fn capabilities() -> Capabilities {
+/// The capabilities of a driver for the `local` target serving `types`.
+pub fn capabilities(types: Vec<TypeCapabilities>) -> Capabilities {
     Capabilities {
-        resource_types: vec![],
-        workload_types: vec![],
+        types,
         targets: vec![TARGET.into()],
+        inputs_schema: inputs_schema(),
+    }
+}
+
+/// A type's capabilities with nothing declared, to fill in: set at least
+/// `name` and `kind`.
+pub fn type_capabilities() -> TypeCapabilities {
+    TypeCapabilities {
+        name: String::new(),
+        kind: SubjectKind::Resource,
         accepts_exports: vec![],
         provides: vec![],
         params_schema: "{}".into(),
-        inputs_schema: inputs_schema(),
         metadata_schema: None,
         binding_config_schema: None,
         outputs: vec![],
@@ -227,22 +235,4 @@ pub fn deprovisioned() -> Result<DeprovisionResult, DriverError> {
         status: Status::Ready,
         messages: vec![],
     })
-}
-
-/// Generate a driver's `deprovision` and `health`: local drivers only render.
-#[macro_export]
-macro_rules! render_only {
-    () => {
-        async fn deprovision(
-            _: $crate::DeprovisionRequest,
-        ) -> Result<$crate::DeprovisionResult, $crate::DriverError> {
-            $crate::deprovisioned()
-        }
-
-        async fn health(
-            _: $crate::HealthRequest,
-        ) -> Result<$crate::HealthState, $crate::DriverError> {
-            Ok($crate::HealthState::Unknown)
-        }
-    };
 }

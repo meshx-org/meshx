@@ -105,8 +105,11 @@ async fn describes_provisions_and_logs() -> anyhow::Result<()> {
     assert_eq!(driver.name(), "echo");
 
     let capabilities = driver.describe().await?;
-    assert_eq!(capabilities.resource_types, ["echo"]);
-    assert_eq!(capabilities.outputs, ["params"]);
+    let [echo] = capabilities.types.as_slice() else {
+        panic!("echo describes one type");
+    };
+    assert_eq!(echo.name, "echo");
+    assert_eq!(echo.outputs, ["params"]);
 
     let result = driver
         .provision(provision(r#"{"hello":"world"}"#))

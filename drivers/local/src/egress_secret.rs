@@ -10,7 +10,7 @@ use common::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-struct EgressSecret;
+pub struct EgressSecret;
 
 // Parsed to check the params; `meshx dev` reads them from the artifact.
 #[allow(dead_code)]
@@ -30,10 +30,11 @@ struct Params {
     placeholder_prefix: Option<String>,
 }
 
-impl Guest for EgressSecret {
-    fn describe() -> Capabilities {
-        Capabilities {
-            resource_types: vec!["egress-secret".into()],
+impl EgressSecret {
+    pub fn describe() -> TypeCapabilities {
+        TypeCapabilities {
+            name: "egress-secret".into(),
+            kind: SubjectKind::Resource,
             params_schema: json!({
                 "type": "object",
                 "required": ["destinations"],
@@ -51,11 +52,11 @@ impl Guest for EgressSecret {
             })
             .to_string(),
             outputs: vec!["placeholder".into()],
-            ..capabilities()
+            ..type_capabilities()
         }
     }
 
-    async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
+    pub async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
         check_target(&request.context)?;
         let inputs = inputs(&request)?;
         let seed = required(&inputs.seed, "seed")?;
@@ -88,8 +89,4 @@ impl Guest for EgressSecret {
             ..ready()
         })
     }
-
-    render_only!();
 }
-
-common::export!(EgressSecret with_types_in common);

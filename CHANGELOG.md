@@ -40,9 +40,9 @@ advisory or CVE IDs, so you can tell whether you need to upgrade.
   `${resources.<name>.<output>}`, and binds with `!ref`. One manifest is one
   package; a package's `metadata` is checked against the schemas its drivers
   declare.
-- Built-in drivers for the `local` target: `service`, `app`, `intents`,
-  `http-server`, `http-client`, `records`, `blobstore`, `messaging` and
-  `egress-secret`. `schedule` has no local driver yet. With an `egress-secret`,
+- A built-in driver for the `local` target, one component serving `service`,
+  `app`, `intents`, `http-server`, `http-client`, `records`, `blobstore`,
+  `messaging` and `egress-secret`. `schedule` has no local driver yet. With an `egress-secret`,
   a component gets a placeholder, and the host sends the real value only to
   the secret's destinations.
 - The `meshx` library runs render drivers (`meshx::driver`): components that

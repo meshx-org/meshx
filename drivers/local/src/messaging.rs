@@ -4,12 +4,13 @@
 use common::*;
 use serde_json::json;
 
-struct Messaging;
+pub struct Messaging;
 
-impl Guest for Messaging {
-    fn describe() -> Capabilities {
-        Capabilities {
-            resource_types: vec!["messaging".into()],
+impl Messaging {
+    pub fn describe() -> TypeCapabilities {
+        TypeCapabilities {
+            name: "messaging".into(),
+            kind: SubjectKind::Resource,
             provides: vec!["wasmcloud:messaging/*".into()],
             accepts_exports: vec!["wasmcloud:messaging/handler".into()],
             params_schema: json!({"type": "object", "additionalProperties": false}).to_string(),
@@ -23,11 +24,11 @@ impl Guest for Messaging {
                 })
                 .to_string(),
             ),
-            ..capabilities()
+            ..type_capabilities()
         }
     }
 
-    async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
+    pub async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
         check_target(&request.context)?;
         let resource = resource(&request)?;
         let bindings = resource
@@ -64,8 +65,4 @@ impl Guest for Messaging {
             ..ready()
         })
     }
-
-    render_only!();
 }
-
-common::export!(Messaging with_types_in common);

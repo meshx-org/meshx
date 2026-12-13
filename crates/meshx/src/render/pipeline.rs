@@ -92,39 +92,83 @@ impl Drivers {
         Ok(Self { entries })
     }
 
-    /// One driver per (type, target): a given one before a built-in one.
+    /// The one type of `kind` that `matches`, among the drivers that serve
+    /// `target`: a given driver's before a built-in one's.
     fn find(
         &self,
         target: &str,
+        kind: types::SubjectKind,
         what: &str,
-        matches: impl Fn(&types::Capabilities) -> bool,
-    ) -> anyhow::Result<usize> {
-        let candidates: Vec<usize> = self
+        matches: impl Fn(&types::TypeCapabilities) -> bool,
+    ) -> anyhow::Result<Pick> {
+        let entries: Vec<(&str, bool, &types::Capabilities)> = self
             .entries
             .iter()
-            .enumerate()
-            .filter(|(_, e)| e.serves_target(target) && matches(&e.capabilities))
-            .map(|(i, _)| i)
+            .map(|e| (e.name.as_str(), e.builtin, &e.capabilities))
             .collect();
-        let given: Vec<usize> = candidates
-            .iter()
-            .copied()
-            .filter(|i| !self.entries[*i].builtin)
-            .collect();
-        let pick = if given.is_empty() { candidates } else { given };
-        match pick.as_slice() {
-            [one] => Ok(*one),
-            [] => bail!("no driver renders {what} for target `{target}`"),
-            several => bail!(
-                "several drivers render {what} for target `{target}`: {}",
-                several
-                    .iter()
-                    .map(|i| format!("`{}`", self.entries[*i].name))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        }
+        choose(&entries, target, kind, what, matches)
     }
+
+    /// What `pick`'s driver supports for its type.
+    fn caps(&self, pick: Pick) -> &types::TypeCapabilities {
+        &self.entries[pick.entry].capabilities.types[pick.ty]
+    }
+}
+
+/// The one type of `kind` that `matches` among `entries` (name, built-in,
+/// capabilities) that serve `target`. Types of given drivers come first: a
+/// given driver for one type replaces the built-in driver for that type only.
+fn choose(
+    entries: &[(&str, bool, &types::Capabilities)],
+    target: &str,
+    kind: types::SubjectKind,
+    what: &str,
+    matches: impl Fn(&types::TypeCapabilities) -> bool,
+) -> anyhow::Result<Pick> {
+    let candidates: Vec<(Pick, bool)> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, _, caps))| caps.targets.iter().any(|t| t == target || t == "*"))
+        .flat_map(|(entry, (_, builtin, caps))| {
+            caps.types
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.kind == kind && matches(t))
+                .map(move |(ty, _)| (Pick { entry, ty }, *builtin))
+        })
+        .collect();
+    let given: Vec<Pick> = candidates
+        .iter()
+        .filter(|(_, builtin)| !builtin)
+        .map(|(p, _)| *p)
+        .collect();
+    let pick = if given.is_empty() {
+        candidates.iter().map(|(p, _)| *p).collect()
+    } else {
+        given
+    };
+    match pick.as_slice() {
+        [one] => Ok(*one),
+        [] => bail!("no driver renders {what} for target `{target}`"),
+        several => bail!(
+            "several drivers render {what} for target `{target}`: {}",
+            several
+                .iter()
+                .map(|p| {
+                    let (name, _, caps) = entries[p.entry];
+                    format!("`{name}` (`{}`)", caps.types[p.ty].name)
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// A driver and one of its types.
+#[derive(Clone, Copy, Debug)]
+struct Pick {
+    entry: usize,
+    ty: usize,
 }
 
 impl Entry {
@@ -136,13 +180,6 @@ impl Entry {
             capabilities,
             builtin,
         })
-    }
-
-    fn serves_target(&self, target: &str) -> bool {
-        self.capabilities
-            .targets
-            .iter()
-            .any(|t| t == target || t == "*")
     }
 
     fn inputs(&self, options: &Options) -> String {
@@ -349,7 +386,7 @@ struct Instance {
     /// (package, name) of each declaration.
     declarations: Vec<(usize, String)>,
     params: Map<String, Value>,
-    driver: usize,
+    driver: Pick,
     consumers: Vec<ConsumerDraft>,
     outputs: BTreeMap<String, String>,
 }
@@ -369,7 +406,7 @@ struct WorkloadPlan {
     uid: String,
     workload_type: String,
     class: String,
-    driver: usize,
+    driver: Pick,
     components: Vec<Loaded>,
     service: Option<Loaded>,
 }
@@ -420,12 +457,12 @@ pub async fn render(
             }
             let what = format!("`{}` resources", resource.resource_type);
             let driver = drivers
-                .find(&options.target, &what, |c| {
-                    c.resource_types.contains(&resource.resource_type)
+                .find(&options.target, types::SubjectKind::Resource, &what, |c| {
+                    c.name == resource.resource_type
                 })
                 .with_context(|| format!("resource `{name}` in `{}`", package.name()))?;
             check_schema(
-                &drivers.entries[driver].capabilities.params_schema,
+                &drivers.caps(driver).params_schema,
                 &Value::Object(resource.params.clone()),
             )
             .with_context(|| {
@@ -490,8 +527,9 @@ pub async fn render(
             let driver = match &workload.workload_type {
                 Some(workload_type) => drivers.find(
                     &options.target,
+                    types::SubjectKind::Workload,
                     &format!("`{workload_type}` workloads"),
-                    |c| c.workload_types.contains(workload_type),
+                    |c| &c.name == workload_type,
                 ),
                 None => {
                     let exports: Vec<&str> = worlds
@@ -502,22 +540,22 @@ pub async fn render(
                     drivers
                         .find(
                             &options.target,
+                            types::SubjectKind::Workload,
                             "a workload with these exports (set `type`)",
                             |c| {
-                                !c.workload_types.is_empty()
-                                    && exports.iter().any(|e| {
-                                        c.accepts_exports.iter().any(|p| interface_matches(p, e))
-                                    })
+                                exports.iter().any(|e| {
+                                    c.accepts_exports.iter().any(|p| interface_matches(p, e))
+                                })
                             },
                         )
                         .map_err(|e| anyhow!("{e}; exports: {}", exports.join(", ")))
                 }
             }
             .with_context(context)?;
-            let capabilities = &drivers.entries[driver].capabilities;
+            let capabilities = drivers.caps(driver);
             let workload_type = match &workload.workload_type {
                 Some(t) => t.clone(),
-                None => capabilities.workload_types[0].clone(),
+                None => capabilities.name.clone(),
             };
             if let Some(schema) = &capabilities.metadata_schema {
                 declared_metadata.extend(schema_properties(schema));
@@ -531,7 +569,7 @@ pub async fn render(
                 .keys()
                 .map(|r| {
                     let instance = &instances[by_name[&(p, r.clone())]];
-                    let caps = &drivers.entries[instance.driver].capabilities;
+                    let caps = drivers.caps(instance.driver);
                     (
                         r.clone(),
                         Serves {
@@ -554,10 +592,7 @@ pub async fn render(
             for bound in &resolution.bound {
                 let at = by_name[&(p, bound.resource.clone())];
                 let instance = &mut instances[at];
-                if let Some(schema) = &drivers.entries[instance.driver]
-                    .capabilities
-                    .binding_config_schema
-                {
+                if let Some(schema) = &drivers.caps(instance.driver).binding_config_schema {
                     check_schema(schema, &Value::Object(bound.config.clone())).with_context(
                         || {
                             format!(
@@ -637,7 +672,8 @@ pub async fn render(
             });
         }
         let instance = &instances[at];
-        let entry = &drivers.entries[instance.driver];
+        let entry = &drivers.entries[instance.driver.entry];
+        let caps = drivers.caps(instance.driver);
         let identity = Identity::Resource {
             uid: instance.uid.clone(),
             resource_type: instance.resource_type.clone(),
@@ -670,7 +706,7 @@ pub async fn render(
             .collect();
         let result = provision(entry, request, &names[0]).await?;
         record_findings(&mut findings, &names[0], &result.messages);
-        for output in &entry.capabilities.outputs {
+        for output in &caps.outputs {
             ensure!(
                 result.outputs.iter().any(|o| &o.name == output),
                 "driver `{}` declares output `{output}` but didn't return it for {}",
@@ -735,7 +771,7 @@ pub async fn render(
         let package = &packages[plan.package];
         let workload = &package.manifest.workloads[&plan.name];
         let subject = format!("{}/{}", package.name(), plan.name);
-        let entry = &drivers.entries[plan.driver];
+        let entry = &drivers.entries[plan.driver.entry];
         let resolve = |value: &str| resolve_string(value, plan.package, &instances, &by_name);
         let mut host_interfaces: Vec<InterfaceSpec> = workload
             .host_interfaces
@@ -1693,5 +1729,91 @@ resources:
         let routes: Vec<&str> = links[0].artifacts.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(routes, ["shop/ui/app-component", "other/ui/app-component"]);
         Ok(())
+    }
+
+    fn typed(name: &str, kind: types::SubjectKind, accepts: &[&str]) -> types::TypeCapabilities {
+        types::TypeCapabilities {
+            name: name.into(),
+            kind,
+            accepts_exports: accepts.iter().map(|a| (*a).into()).collect(),
+            provides: vec![],
+            params_schema: "{}".into(),
+            metadata_schema: None,
+            binding_config_schema: None,
+            outputs: vec![],
+            transactions: None,
+        }
+    }
+
+    fn driver(target: &str, types: Vec<types::TypeCapabilities>) -> types::Capabilities {
+        types::Capabilities {
+            types,
+            targets: vec![target.into()],
+            inputs_schema: "{}".into(),
+        }
+    }
+
+    #[test]
+    fn a_given_driver_replaces_the_built_in_one_for_its_types_only() {
+        use types::SubjectKind::{Resource, Workload};
+        let local = driver(
+            "local",
+            vec![
+                typed("service", Workload, &["wasi:http/incoming-handler"]),
+                typed("app", Workload, &["example:shell/app-component"]),
+                typed("records", Resource, &[]),
+                typed("blobstore", Resource, &[]),
+            ],
+        );
+        let mine = driver("local", vec![typed("records", Resource, &[])]);
+        let other = driver("cloud", vec![typed("blobstore", Resource, &[])]);
+        let entries = [
+            ("local", true, &local),
+            ("mine", false, &mine),
+            ("other", false, &other),
+        ];
+        let pick = |kind, name: &str| {
+            choose(&entries, "local", kind, name, |t| t.name == name).map(|p| {
+                (
+                    entries[p.entry].0,
+                    entries[p.entry].2.types[p.ty].name.clone(),
+                )
+            })
+        };
+
+        assert_eq!(
+            pick(Resource, "records").unwrap(),
+            ("mine", "records".into())
+        );
+        // `other` serves another target, so the built-in one keeps blobstore.
+        assert_eq!(
+            pick(Resource, "blobstore").unwrap(),
+            ("local", "blobstore".into())
+        );
+        // A type is a resource or a workload type, not both.
+        assert!(pick(Workload, "records").is_err());
+
+        // Inference tells two workload types of one driver apart.
+        let exporting = |export: &'static str| {
+            choose(&entries, "local", Workload, "exports", move |t| {
+                t.accepts_exports.iter().any(|a| a == export)
+            })
+            .map(|p| entries[p.entry].2.types[p.ty].name.clone())
+        };
+        assert_eq!(exporting("example:shell/app-component").unwrap(), "app");
+        assert_eq!(exporting("wasi:http/incoming-handler").unwrap(), "service");
+
+        // Two given drivers for one type are ambiguous.
+        let again = driver("local", vec![typed("records", Resource, &[])]);
+        let entries = [("mine", false, &mine), ("again", false, &again)];
+        let err = choose(&entries, "local", Resource, "`records` resources", |t| {
+            t.name == "records"
+        })
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("`mine` (`records`), `again` (`records`)"),
+            "{err}"
+        );
     }
 }

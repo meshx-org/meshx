@@ -1,42 +1,12 @@
-//! The drivers meshx ships for the `local` target: the one `meshx dev` runs.
-//! Their sources are in `drivers/`; build.rs builds and embeds them.
+//! The drivers meshx ships: one component per target. `local`, the one
+//! `meshx dev` runs, serves every type meshx knows. Their sources are in
+//! `drivers/`; build.rs builds and embeds them.
 
-/// Each built-in driver, by name, as a component.
-pub const DRIVERS: &[(&str, &[u8])] = &[
-    (
-        "service",
-        include_bytes!(concat!(env!("OUT_DIR"), "/service.wasm")),
-    ),
-    ("app", include_bytes!(concat!(env!("OUT_DIR"), "/app.wasm"))),
-    (
-        "intents",
-        include_bytes!(concat!(env!("OUT_DIR"), "/intents.wasm")),
-    ),
-    (
-        "http-server",
-        include_bytes!(concat!(env!("OUT_DIR"), "/http-server.wasm")),
-    ),
-    (
-        "http-client",
-        include_bytes!(concat!(env!("OUT_DIR"), "/http-client.wasm")),
-    ),
-    (
-        "blobstore",
-        include_bytes!(concat!(env!("OUT_DIR"), "/blobstore.wasm")),
-    ),
-    (
-        "messaging",
-        include_bytes!(concat!(env!("OUT_DIR"), "/messaging.wasm")),
-    ),
-    (
-        "egress-secret",
-        include_bytes!(concat!(env!("OUT_DIR"), "/egress-secret.wasm")),
-    ),
-    (
-        "records",
-        include_bytes!(concat!(env!("OUT_DIR"), "/records.wasm")),
-    ),
-];
+/// Each built-in driver, by name, as a component: one per target.
+pub const DRIVERS: &[(&str, &[u8])] = &[(
+    "local",
+    include_bytes!(concat!(env!("OUT_DIR"), "/local.wasm")),
+)];
 
 #[cfg(test)]
 mod tests {
@@ -44,21 +14,45 @@ mod tests {
     use crate::driver::{DriverHost, Limits};
 
     #[tokio::test]
-    async fn every_built_in_driver_loads_and_describes_itself() -> anyhow::Result<()> {
+    async fn every_built_in_driver_loads_and_describes_its_types() -> anyhow::Result<()> {
         let host = DriverHost::new(Limits::default())?;
         for (name, bytes) in DRIVERS {
             let driver = host.load(*name, bytes.to_vec()).await?;
             let capabilities = driver.describe().await?;
-            assert_eq!(capabilities.targets, ["local"], "{name}");
-            let types: Vec<&String> = capabilities
-                .resource_types
-                .iter()
-                .chain(&capabilities.workload_types)
-                .collect();
-            assert_eq!(types, [name], "{name} serves its own type");
-            serde_json::from_str::<serde_json::Value>(&capabilities.params_schema)?;
+            assert_eq!(capabilities.targets, [*name], "{name}");
             serde_json::from_str::<serde_json::Value>(&capabilities.inputs_schema)?;
+            let mut seen = std::collections::BTreeSet::new();
+            for ty in &capabilities.types {
+                assert!(
+                    seen.insert((format!("{:?}", ty.kind), ty.name.clone())),
+                    "{name} describes `{}` twice",
+                    ty.name
+                );
+                serde_json::from_str::<serde_json::Value>(&ty.params_schema)?;
+            }
         }
+        let local = host.load("local", DRIVERS[0].1.to_vec()).await?;
+        let types: Vec<String> = local
+            .describe()
+            .await?
+            .types
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(
+            types,
+            [
+                "service",
+                "app",
+                "intents",
+                "http-server",
+                "http-client",
+                "blobstore",
+                "messaging",
+                "egress-secret",
+                "records"
+            ]
+        );
         Ok(())
     }
 }

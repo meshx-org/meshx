@@ -148,8 +148,9 @@ A workload binds a resource's interfaces with `!ref <resource>` in
 Drivers turn a manifest into what a target runs. A driver is a component that
 implements `meshx:driver@0.1.0`
 ([`package.wit`](../../wit/driver/package.wit)); meshx runs it sandboxed,
-with no network or files. For the `local` target, the one `meshx dev` runs,
-meshx has drivers built in:
+with no network or files. One driver can serve many types, each described
+with its own params, outputs and interfaces. For the `local` target, the one
+`meshx dev` runs, meshx has one built in that serves these types:
 
 | Type            | Kind     | Locally                                                         |
 | --------------- | -------- | --------------------------------------------------------------- |
@@ -163,8 +164,9 @@ meshx has drivers built in:
 | `intents`       | resource | installs the routes of the apps that bind it in the app catalog |
 | `egress-secret` | resource | a placeholder; the host sends the value only to `destinations`  |
 
-A workload without `type` gets the driver that accepts what its components
-export. `schedule` has no local driver yet.
+A workload without `type` gets the one type that accepts what its components
+export. `schedule` has no local driver yet. A driver given with `--driver`
+replaces the built-in one for the types it serves, and only those.
 
 `meshx dev` runs an app catalog, the same app registry component a platform
 runs, at `http://registry.localhost:<port>` on its address; point a shell's

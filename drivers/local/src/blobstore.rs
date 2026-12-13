@@ -4,19 +4,20 @@
 use common::*;
 use serde_json::json;
 
-struct Blobstore;
+pub struct Blobstore;
 
-impl Guest for Blobstore {
-    fn describe() -> Capabilities {
-        Capabilities {
-            resource_types: vec!["blobstore".into()],
+impl Blobstore {
+    pub fn describe() -> TypeCapabilities {
+        TypeCapabilities {
+            name: "blobstore".into(),
+            kind: SubjectKind::Resource,
             provides: vec!["wasi:blobstore/*".into()],
             params_schema: json!({"type": "object", "additionalProperties": false}).to_string(),
-            ..capabilities()
+            ..type_capabilities()
         }
     }
 
-    async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
+    pub async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
         check_target(&request.context)?;
         let inputs = inputs(&request)?;
         let root = required(&inputs.blobstore_root, "blobstoreRoot")?;
@@ -44,8 +45,4 @@ impl Guest for Blobstore {
             ..ready()
         })
     }
-
-    render_only!();
 }
-
-common::export!(Blobstore with_types_in common);

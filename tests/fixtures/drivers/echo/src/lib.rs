@@ -19,17 +19,19 @@ struct Echo;
 impl Guest for Echo {
     fn describe() -> Capabilities {
         Capabilities {
-            resource_types: vec!["echo".into()],
-            workload_types: vec![],
+            types: vec![TypeCapabilities {
+                name: "echo".into(),
+                kind: SubjectKind::Resource,
+                accepts_exports: vec![],
+                provides: vec![],
+                params_schema: "{}".into(),
+                metadata_schema: None,
+                binding_config_schema: None,
+                outputs: vec!["params".into()],
+                transactions: None,
+            }],
             targets: vec!["local".into()],
-            accepts_exports: vec![],
-            provides: vec![],
-            params_schema: "{}".into(),
             inputs_schema: "{}".into(),
-            metadata_schema: None,
-            binding_config_schema: None,
-            outputs: vec!["params".into()],
-            transactions: None,
         }
     }
 

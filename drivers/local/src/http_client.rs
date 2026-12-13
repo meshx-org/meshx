@@ -9,7 +9,7 @@ use common::*;
 use serde::Deserialize;
 use serde_json::json;
 
-struct HttpClient;
+pub struct HttpClient;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,10 +17,11 @@ struct Params {
     url: String,
 }
 
-impl Guest for HttpClient {
-    fn describe() -> Capabilities {
-        Capabilities {
-            resource_types: vec!["http-client".into()],
+impl HttpClient {
+    pub fn describe() -> TypeCapabilities {
+        TypeCapabilities {
+            name: "http-client".into(),
+            kind: SubjectKind::Resource,
             provides: vec![
                 "wasi:http/outgoing-handler".into(),
                 "wasi:http/client".into(),
@@ -45,11 +46,11 @@ impl Guest for HttpClient {
                 .to_string(),
             ),
             outputs: vec!["url".into()],
-            ..capabilities()
+            ..type_capabilities()
         }
     }
 
-    async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
+    pub async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
         check_target(&request.context)?;
         let resource = resource(&request)?;
         let params: Params = parse(&resource.params, "").map_err(DriverError::InvalidParams)?;
@@ -61,8 +62,4 @@ impl Guest for HttpClient {
             ..ready()
         })
     }
-
-    render_only!();
 }
-
-common::export!(HttpClient with_types_in common);

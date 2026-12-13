@@ -7,12 +7,13 @@
 use common::*;
 use serde_json::json;
 
-struct Intents;
+pub struct Intents;
 
-impl Guest for Intents {
-    fn describe() -> Capabilities {
-        Capabilities {
-            resource_types: vec!["intents".into()],
+impl Intents {
+    pub fn describe() -> TypeCapabilities {
+        TypeCapabilities {
+            name: "intents".into(),
+            kind: SubjectKind::Resource,
             accepts_exports: vec!["*/app-component".into()],
             binding_config_schema: Some(
                 json!({
@@ -37,11 +38,11 @@ impl Guest for Intents {
                 })
                 .to_string(),
             ),
-            ..capabilities()
+            ..type_capabilities()
         }
     }
 
-    async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
+    pub async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
         check_target(&request.context)?;
         let resource = resource(&request)?;
         let artifacts = resource
@@ -66,8 +67,4 @@ impl Guest for Intents {
             ..ready()
         })
     }
-
-    render_only!();
 }
-
-common::export!(Intents with_types_in common);

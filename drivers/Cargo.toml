@@ -1,18 +1,11 @@
-# The drivers meshx ships for the `local` target: the one `meshx dev` runs.
-# meshx's build.rs builds them for wasm32-unknown-unknown and embeds them.
+# The driver meshx ships for the `local` target, the one `meshx dev` runs: one
+# component for every type. meshx's build.rs builds it for
+# wasm32-unknown-unknown and embeds it.
 # Not part of the meshx workspace: they build for another target.
 [workspace]
 members = [
   "common",
-  "service",
-  "app",
-  "intents",
-  "http-server",
-  "http-client",
-  "blobstore",
-  "messaging",
-  "egress-secret",
-  "records",
+  "local",
 ]
 resolver = "3"
 

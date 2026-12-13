@@ -9,7 +9,7 @@ use common::*;
 use serde::Deserialize;
 use serde_json::json;
 
-struct HttpServer;
+pub struct HttpServer;
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -19,10 +19,11 @@ struct Params {
     host: Option<String>,
 }
 
-impl Guest for HttpServer {
-    fn describe() -> Capabilities {
-        Capabilities {
-            resource_types: vec!["http-server".into()],
+impl HttpServer {
+    pub fn describe() -> TypeCapabilities {
+        TypeCapabilities {
+            name: "http-server".into(),
+            kind: SubjectKind::Resource,
             accepts_exports: vec![
                 "wasi:http/incoming-handler".into(),
                 "wasi:http/handler".into(),
@@ -38,11 +39,11 @@ impl Guest for HttpServer {
             })
             .to_string(),
             outputs: vec!["url".into(), "host".into()],
-            ..capabilities()
+            ..type_capabilities()
         }
     }
 
-    async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
+    pub async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
         check_target(&request.context)?;
         let inputs = inputs(&request)?;
         let address = required(&inputs.address, "address")?;
@@ -96,11 +97,7 @@ impl Guest for HttpServer {
             ..ready()
         })
     }
-
-    render_only!();
 }
-
-common::export!(HttpServer with_types_in common);
 
 /// The DNS label a server is named by: its application (`<app>/<name>`), or
 /// the `id` of a shared one (`shared/<type>/<class>/<id>`). It depends only

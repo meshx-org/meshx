@@ -155,22 +155,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
-name = "meshx-local-app"
-version = "0.0.0"
-dependencies = [
- "meshx-local-common",
- "serde_json",
-]
-
-[[package]]
-name = "meshx-local-blobstore"
-version = "0.0.0"
-dependencies = [
- "meshx-local-common",
- "serde_json",
-]
-
-[[package]]
 name = "meshx-local-common"
 version = "0.0.0"
 dependencies = [
@@ -181,61 +165,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "meshx-local-egress-secret"
+name = "meshx-local-drivers"
 version = "0.0.0"
 dependencies = [
  "meshx-local-common",
  "serde",
- "serde_json",
-]
-
-[[package]]
-name = "meshx-local-http-client"
-version = "0.0.0"
-dependencies = [
- "meshx-local-common",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "meshx-local-http-server"
-version = "0.0.0"
-dependencies = [
- "meshx-local-common",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "meshx-local-intents"
-version = "0.0.0"
-dependencies = [
- "meshx-local-common",
- "serde_json",
-]
-
-[[package]]
-name = "meshx-local-messaging"
-version = "0.0.0"
-dependencies = [
- "meshx-local-common",
- "serde_json",
-]
-
-[[package]]
-name = "meshx-local-records"
-version = "0.0.0"
-dependencies = [
- "meshx-local-common",
- "serde_json",
-]
-
-[[package]]
-name = "meshx-local-service"
-version = "0.0.0"
-dependencies = [
- "meshx-local-common",
  "serde_json",
 ]
 

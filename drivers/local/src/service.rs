@@ -5,12 +5,13 @@
 
 use common::*;
 
-struct Service;
+pub struct Service;
 
-impl Guest for Service {
-    fn describe() -> Capabilities {
-        Capabilities {
-            workload_types: vec!["service".into()],
+impl Service {
+    pub fn describe() -> TypeCapabilities {
+        TypeCapabilities {
+            name: "service".into(),
+            kind: SubjectKind::Workload,
             // The host serves WASI and its own plugins to every workload.
             provides: vec!["wasi:*".into(), "wasmcloud:*".into()],
             accepts_exports: vec![
@@ -19,11 +20,11 @@ impl Guest for Service {
                 "wasi:cli/run".into(),
                 "wasmcloud:messaging/handler".into(),
             ],
-            ..capabilities()
+            ..type_capabilities()
         }
     }
 
-    async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
+    pub async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
         check_target(&request.context)?;
         let workload = workload(&request)?;
         let spec: serde_json::Value =
@@ -37,8 +38,4 @@ impl Guest for Service {
             ..ready()
         })
     }
-
-    render_only!();
 }
-
-common::export!(Service with_types_in common);
