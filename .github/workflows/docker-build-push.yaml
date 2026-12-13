@@ -36,7 +36,7 @@ on:
       build-cache:
         type: boolean
         required: false
-        description: "Enables Github Actions Image cache. Default=true"
+        description: "Use and update the GitHub Actions build cache. Default=true"
         default: true
     outputs:
       image_digest:
@@ -88,10 +88,28 @@ jobs:
         id: meta
         env:
           IMAGE: ${{ inputs.image }}
+          BUILD_CACHE: ${{ inputs.build-cache }}
+          ARCH: ${{ matrix.arch }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           # Create a prefix for the artifact name by taking the image name, removing any registry and replacing / and : with _
           ARTIFACT_PREFIX=$(echo "${IMAGE}" | sed 's/.*\///; s/[\/:]/_/g')
           echo "artifact_prefix=${ARTIFACT_PREFIX}" >> "${GITHUB_OUTPUT}"
+          # Build cache scopes; empty when the caller turns the cache off.
+          SCOPE="buildx-${ARTIFACT_PREFIX}-${ARCH}"
+          {
+            echo "cache_from<<EOF"
+            if [ "${BUILD_CACHE}" = "true" ]; then
+              echo "type=gha,scope=${SCOPE}-${REF_NAME}"
+              echo "type=gha,scope=${SCOPE}-main"
+            fi
+            echo "EOF"
+            echo "cache_to<<EOF"
+            if [ "${BUILD_CACHE}" = "true" ]; then
+              echo "type=gha,scope=${SCOPE}-${REF_NAME},mode=max"
+            fi
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -109,11 +127,9 @@ jobs:
           build-contexts: ${{ inputs.build-contexts }}
           outputs: type=image,push-by-digest=true,name-canonical=true,push=true
           build-args: ${{ inputs.build-args }}
-          cache-from: |
-            type=gha,scope=buildx-${{ steps.meta.outputs.artifact_prefix }}-${{ matrix.arch }}-${{ github.ref_name }}
-            type=gha,scope=buildx-${{ steps.meta.outputs.artifact_prefix }}-${{ matrix.arch }}-main
-          cache-to: |
-            type=gha,scope=buildx-${{ steps.meta.outputs.artifact_prefix }}-${{ matrix.arch }}-${{ github.ref_name }},mode=max
+          cache-from: ${{ steps.meta.outputs.cache_from }}
+          cache-to: ${{ steps.meta.outputs.cache_to }}
+          no-cache: ${{ !inputs.build-cache }}
 
       - name: Export digest
         id: export
@@ -124,7 +140,7 @@ jobs:
           touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
 
       - name: Upload digest
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-${{ steps.meta.outputs.artifact_prefix }}-${{ github.run_id }}-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
@@ -144,7 +160,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Download digests
-        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/digests
           pattern: digests-${{ needs.build.outputs.artifact_prefix }}-${{ github.run_id }}-*

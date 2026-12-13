@@ -30,8 +30,6 @@ You need:
   `rust-toolchain.toml` pins the stable channel, so `rustup` installs it the
   first time you run `cargo`.
 - The nightly toolchain, for formatting only: `rustup toolchain install nightly --component rustfmt`.
-- [protoc](https://grpc.io/docs/protoc-installation/) 29 or later, which CI
-  installs before it builds.
 
 ## Building and testing
 
@@ -65,6 +63,8 @@ tests will be asked to add them.
 - Integration tests go in [`tests/`](tests), with fixtures in
   [`tests/fixtures/`](tests/fixtures).
 - Tests must pass on Linux, macOS and Windows: CI runs all three.
+- Code that reads input from outside the process, such as the host's control
+  channel, should have a fuzz target. See [`fuzz/`](fuzz/README.md).
 
 ## Code requirements
 
