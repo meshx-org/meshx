@@ -760,7 +760,7 @@ pub async fn render(
         let spec = workload_spec(package, &plan, workload, host_interfaces, &resolve)
             .with_context(|| format!("workload `{subject}`"))?;
         let assets = package.base_dir.join("assets");
-        let mut uses = Vec::new();
+        let mut bound_resources = Vec::new();
         for instance in &instances {
             for c in instance
                 .consumers
@@ -773,7 +773,7 @@ pub async fn render(
                     &instances,
                     &by_name,
                 )?;
-                uses.push(types::UsedResource {
+                bound_resources.push(types::BoundResource {
                     name: c.name.clone(),
                     type_: instance.resource_type.clone(),
                     label: c.label.clone(),
@@ -809,7 +809,7 @@ pub async fn render(
                 files: assets
                     .is_dir()
                     .then(|| format!("file://{}", assets.display())),
-                uses,
+                bound_resources,
             }),
             context: context.clone(),
             inputs: entry.inputs(options),

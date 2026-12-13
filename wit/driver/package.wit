@@ -202,11 +202,11 @@ interface types {
     /// The resources that the workload binds, with their outputs, so that a
     /// driver can describe what the workload reaches, such as the origins of
     /// its `http-client` resources.
-    uses: list<used-resource>,
+    bound-resources: list<bound-resource>,
   }
 
   /// A resource that a workload binds, as its workload driver sees it.
-  record used-resource {
+  record bound-resource {
     /// The name under which the manifest declares the resource.
     name: string,
     /// The resource's type, such as `http-client`.

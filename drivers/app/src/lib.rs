@@ -162,7 +162,7 @@ fn interface_name(interface: &str) -> &str {
 /// serves is first-party, so a shell attaches the user's session to it.
 fn endpoints(workload: &WorkloadRequest) -> Vec<Value> {
     workload
-        .uses
+        .bound_resources
         .iter()
         .filter(|used| used.type_ == "http-client")
         .filter_map(|used| {
