@@ -106,7 +106,9 @@ jobs:
             echo "EOF"
             echo "cache_to<<EOF"
             if [ "${BUILD_CACHE}" = "true" ]; then
-              echo "type=gha,scope=${SCOPE}-${REF_NAME},mode=max"
+              # A failed cache save (a full cache, or a spent cache budget) costs
+              # the next build its cache, not this build its image.
+              echo "type=gha,scope=${SCOPE}-${REF_NAME},mode=max,ignore-error=true"
             fi
             echo "EOF"
           } >> "${GITHUB_OUTPUT}"
