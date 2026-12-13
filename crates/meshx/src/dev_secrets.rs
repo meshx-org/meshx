@@ -1,12 +1,12 @@
-//! Workload `secrets` in a `meshx dev` manifest: the component sees a
-//! placeholder in an environment variable, and the host writes the real value
-//! into outgoing requests, only to the listed destinations and routes.
+//! `egress-secret` resources in a `meshx dev` manifest: a component reads a
+//! placeholder through `${resources.<name>.placeholder}`, and the host writes
+//! the real value into outgoing requests, only to the listed destinations and
+//! routes.
 //!
 //! Adapted from upstream `wash dev`'s `dev.secrets`. Values are read when a
 //! workload starts (and again on every manifest reload that restarts it), not
 //! refreshed in the background.
 
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,15 +17,19 @@ use wash_runtime::host::egress_credential::{
     mint_placeholder, validate_placeholder_prefix,
 };
 
+/// The resource type `meshx dev` provisions as an egress secret.
+pub(crate) const RESOURCE_TYPE: &str = "egress-secret";
+
+/// The one output an egress secret has: the placeholder a component sends.
+pub(crate) const OUTPUT: &str = "placeholder";
+
 /// The largest secret file read.
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
-/// One secret entry under a workload's `secrets` in the manifest.
+/// The `params` of an `egress-secret` resource.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkloadSecret {
-    /// The component environment variable that receives the placeholder.
-    pub env: String,
+pub struct SecretParams {
     /// A variable in `meshx dev`'s own environment holding the value.
     /// Exactly one of `fromEnv` and `fromFile`.
     #[serde(default)]
@@ -53,13 +57,6 @@ pub struct WorkloadSecret {
     pub placeholder_prefix: Option<String>,
 }
 
-/// A secret ready to bind: the variable carrying its placeholder and the
-/// secret the host substitutes for it.
-pub(crate) struct Minted {
-    pub env: String,
-    pub secret: EgressSecret,
-}
-
 /// A value read once.
 struct Captured(SecretBytes);
 
@@ -69,50 +66,11 @@ impl EgressCredentialSource for Captured {
     }
 }
 
-/// Read each secret's value and mint its placeholder. `base_dir` resolves
-/// relative `fromFile` paths (the manifest's directory).
-pub(crate) fn mint(secrets: &[WorkloadSecret], base_dir: &Path) -> anyhow::Result<Vec<Minted>> {
-    let mut names = HashSet::new();
-    secrets
-        .iter()
-        .map(|entry| {
-            ensure!(
-                names.insert(&entry.env),
-                "`secrets` names `{}` twice",
-                entry.env
-            );
-            let secret = entry
-                .mint(base_dir)
-                .with_context(|| format!("invalid `secrets` entry for `{}`", entry.env))?;
-            Ok(Minted {
-                env: entry.env.clone(),
-                secret,
-            })
-        })
-        .collect()
-}
-
-/// Put each placeholder into `environment`, refusing a variable that is
-/// already set there.
-pub(crate) fn deliver(
-    minted: &[Minted],
-    environment: &mut HashMap<String, String>,
-) -> anyhow::Result<()> {
-    for m in minted {
-        ensure!(
-            !environment.contains_key(&m.env),
-            "`{}` is set in both `environment` and `secrets`",
-            m.env
-        );
-        environment.insert(m.env.clone(), m.secret.placeholder().to_string());
-    }
-    Ok(())
-}
-
-impl WorkloadSecret {
-    fn mint(&self, base_dir: &Path) -> anyhow::Result<EgressSecret> {
+impl SecretParams {
+    /// Read the value and mint a placeholder for it. `base_dir` resolves a
+    /// relative `fromFile` (the manifest's directory).
+    pub(crate) fn mint(&self, base_dir: &Path) -> anyhow::Result<EgressSecret> {
         let valid_env = |key: &str| !key.is_empty() && !key.contains(['=', '\0']);
-        ensure!(valid_env(&self.env), "`env` needs a valid variable name");
 
         let value = match (self.from_env.as_deref(), self.from_file.as_deref()) {
             (Some(key), None) => {
@@ -225,9 +183,8 @@ mod tests {
 
     const VALUE: &str = "synthetic-credential-0123456789";
 
-    fn entry() -> WorkloadSecret {
-        WorkloadSecret {
-            env: "API_TOKEN".into(),
+    fn params() -> SecretParams {
+        SecretParams {
             from_file: Some("token".into()),
             destinations: vec!["https://api.example.com".into()],
             ..Default::default()
@@ -241,64 +198,56 @@ mod tests {
     }
 
     #[test]
-    fn components_get_a_placeholder_not_the_value() {
+    fn the_placeholder_is_not_the_value() {
         let dir = dir_with_token();
-        let minted = mint(&[entry()], dir.path()).unwrap();
-        let mut env = HashMap::new();
-        deliver(&minted, &mut env).unwrap();
-        let placeholder = &env["API_TOKEN"];
-        assert_eq!(placeholder, minted[0].secret.placeholder());
-        assert!(!placeholder.contains(VALUE));
+        let secret = params().mint(dir.path()).unwrap();
+        assert!(!secret.placeholder().contains(VALUE));
+        let again = params().mint(dir.path()).unwrap();
+        assert_ne!(
+            secret.placeholder(),
+            again.placeholder(),
+            "each mint is new"
+        );
     }
 
     #[test]
-    fn environment_cannot_also_set_the_variable() {
-        let dir = dir_with_token();
-        let minted = mint(&[entry()], dir.path()).unwrap();
-        let mut env = HashMap::from([("API_TOKEN".to_string(), "x".to_string())]);
-        assert!(deliver(&minted, &mut env).is_err());
-    }
-
-    #[test]
-    fn bad_entries_are_refused() {
+    fn bad_params_are_refused() {
         let dir = dir_with_token();
         let refused = [
-            WorkloadSecret {
+            SecretParams {
                 destinations: vec![],
-                ..entry()
+                ..params()
             },
-            WorkloadSecret {
+            SecretParams {
                 from_env: Some("X".into()),
-                ..entry()
+                ..params()
             },
-            WorkloadSecret {
+            SecretParams {
                 from_file: None,
-                ..entry()
+                ..params()
             },
-            WorkloadSecret {
+            SecretParams {
+                from_env: Some("A=B".into()),
+                from_file: None,
+                ..params()
+            },
+            SecretParams {
                 header: Some("x-key".into()),
                 query: Some("key".into()),
-                ..entry()
+                ..params()
             },
-            WorkloadSecret {
+            SecretParams {
                 routes: vec!["GET /a extra".into()],
-                ..entry()
+                ..params()
             },
-            WorkloadSecret {
+            SecretParams {
                 from_file: Some("missing".into()),
-                ..entry()
+                ..params()
             },
         ];
         for secret in refused {
-            assert!(
-                mint(std::slice::from_ref(&secret), dir.path()).is_err(),
-                "{secret:?}"
-            );
+            assert!(secret.mint(dir.path()).is_err(), "{secret:?}");
         }
-        assert!(
-            mint(&[entry(), entry()], dir.path()).is_err(),
-            "duplicate env"
-        );
     }
 
     #[test]
@@ -321,10 +270,10 @@ mod tests {
     #[test]
     fn the_form_follows_the_header_or_query_named() {
         let form_of = |header: Option<&str>, query: Option<&str>| {
-            WorkloadSecret {
+            SecretParams {
                 header: header.map(Into::into),
                 query: query.map(Into::into),
-                ..entry()
+                ..params()
             }
             .form()
             .unwrap()
@@ -340,16 +289,14 @@ mod tests {
 
     #[test]
     fn a_missing_variable_is_named_but_a_value_never_shown() {
-        let err = mint(
-            &[WorkloadSecret {
-                from_env: Some("MESHX_DEV_SECRET_THAT_IS_NOT_SET".into()),
-                from_file: None,
-                ..entry()
-            }],
-            Path::new("."),
-        )
-        .err()
-        .expect("an unset variable is refused");
+        let Err(err) = SecretParams {
+            from_env: Some("MESHX_DEV_SECRET_THAT_IS_NOT_SET".into()),
+            from_file: None,
+            ..params()
+        }
+        .mint(Path::new(".")) else {
+            panic!("an unset variable is refused");
+        };
         assert!(
             format!("{err:#}").contains("MESHX_DEV_SECRET_THAT_IS_NOT_SET"),
             "{err:#}"
@@ -357,45 +304,48 @@ mod tests {
 
         // A file that can't be used is named; its contents are never echoed
         let dir = dir_with_token();
-        let err = mint(
-            &[WorkloadSecret {
-                destinations: vec!["not a host".into()],
-                ..entry()
-            }],
-            dir.path(),
-        )
-        .err()
-        .expect("a bad destination is refused");
+        let Err(err) = SecretParams {
+            destinations: vec!["not a host".into()],
+            ..params()
+        }
+        .mint(dir.path()) else {
+            panic!("a bad destination is refused");
+        };
         assert!(!format!("{err:#}").contains(VALUE), "{err:#}");
     }
 
     #[test]
     fn prefixes_and_routes_are_honoured() {
         let dir = dir_with_token();
-        let minted = mint(
-            &[WorkloadSecret {
-                placeholder_prefix: Some("ghp_".into()),
-                routes: vec!["GET /repos".into(), "/search".into()],
-                ..entry()
-            }],
-            dir.path(),
-        )
+        let secret = SecretParams {
+            placeholder_prefix: Some("ghp_".into()),
+            routes: vec!["GET /repos".into(), "/search".into()],
+            ..params()
+        }
+        .mint(dir.path())
         .unwrap();
-        assert!(minted[0].secret.placeholder().starts_with("ghp_"));
-        assert_eq!(minted[0].secret.routes().len(), 2);
+        assert!(secret.placeholder().starts_with("ghp_"));
+        assert_eq!(secret.routes().len(), 2);
     }
 
     #[test]
-    fn entries_are_camel_case_and_refuse_unknown_fields() {
-        let parsed: WorkloadSecret = serde_yaml::from_str(
-            "env: API_TOKEN\nfromFile: token\ndestinations: [https://api.example.com]\nplaceholderPrefix: ghp_\n",
-        )
+    fn params_are_camel_case_and_refuse_unknown_fields() {
+        let parsed: SecretParams = serde_json::from_value(serde_json::json!({
+            "fromFile": "token",
+            "destinations": ["https://api.example.com"],
+            "placeholderPrefix": "ghp_",
+        }))
         .unwrap();
         assert_eq!(
             parsed.from_file.as_deref(),
             Some(std::path::Path::new("token"))
         );
         assert_eq!(parsed.placeholder_prefix.as_deref(), Some("ghp_"));
-        assert!(serde_yaml::from_str::<WorkloadSecret>("env: A\nfrom_file: token\n").is_err());
+        for bad in [
+            serde_json::json!({"from_file": "token", "destinations": []}),
+            serde_json::json!({"env": "A", "fromFile": "token", "destinations": []}),
+        ] {
+            assert!(serde_json::from_value::<SecretParams>(bad).is_err());
+        }
     }
 }

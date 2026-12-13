@@ -1,0 +1,4 @@
+# expect: unknown field `kind`
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+kind: App

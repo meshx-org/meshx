@@ -1,0 +1,6 @@
+# expect: workloads are a mapping
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  - name: api
+    namespace: default

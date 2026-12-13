@@ -1,0 +1,9 @@
+# expect: unknown field `namespace`
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  api:
+    components: [ { name: api, image: file://api.wasm } ]
+    hostInterfaces: [ { ref: orders, namespace: wasi, package: http } ]
+resources:
+  orders: { type: records }

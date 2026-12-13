@@ -1,0 +1,8 @@
+# expect: `transactions` is not supported yet
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+resources:
+  orders: { type: records }
+  outbound: { type: queue }
+transactions:
+  checkout: { resources: [orders, outbound], isolation: serializable }

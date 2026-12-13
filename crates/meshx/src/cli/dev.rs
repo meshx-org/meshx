@@ -1,7 +1,6 @@
 use crate::dev_host::{self, HostOptions, RunningHost, TlsPaths};
 use crate::dev_router::DevRouter;
-use crate::dev_utils::{workload_key, workload_start, workloads_equal};
-use crate::types::WorkloadKey;
+use crate::dev_utils::{DevWorkload, WorkloadKey, dev_workloads, workload_start};
 use crate::{
     cli::{
         CliCommand, CliContext, CommandOutput,
@@ -26,26 +25,21 @@ pub(crate) const DEV_BLOBSTORE_DIR: &str = "dev_blobstore";
 
 /// Read the manifest by path each time, so a save that replaces the file
 /// (write-then-rename, as many editors do) is picked up.
-async fn load_state_file(path: &Path) -> anyhow::Result<crate::types::ConfigFile> {
-    let content = tokio::fs::read_to_string(path)
-        .await
-        .with_context(|| format!("failed to read manifest '{}'", path.display()))?;
-    let cfg: crate::types::ConfigFile = serde_yaml::from_str(&content)
-        .with_context(|| format!("failed to parse manifest '{}'", path.display()))?;
-    Ok(cfg)
+async fn load_workloads(path: &Path) -> anyhow::Result<Vec<DevWorkload>> {
+    Ok(dev_workloads(&crate::manifest::load(path).await?))
 }
 
 /// A workload `meshx dev` started: what the manifest asked for and the id
 /// the host gave it.
 pub(crate) struct RunningWorkload {
-    spec: crate::types::Workload,
+    spec: DevWorkload,
     workload_id: String,
 }
 
 #[derive(Debug, Clone, Args)]
 pub struct DevCommand {
-    /// The path to the project directory
-    #[clap(name = "manifest-file", default_value = "./state.yaml")]
+    /// The `meshx.co/v2` manifest to run
+    #[clap(name = "manifest-file", default_value = "./meshx.yaml")]
     pub manifest_path: PathBuf,
 
     /// The address on which the HTTP server will listen. Overrides `dev.address`
@@ -96,12 +90,12 @@ pub(crate) async fn reconcile(
     host: &impl HostApi,
     router: &DevRouter,
     running: &mut HashMap<WorkloadKey, RunningWorkload>,
-    desired: Vec<crate::types::Workload>,
+    desired: Vec<DevWorkload>,
     base_dir: &Path,
 ) {
     let mut desired_indexed = HashMap::new();
     for req in desired {
-        desired_indexed.insert(workload_key(&req), req);
+        desired_indexed.insert(req.key(), req);
     }
 
     // Stop workloads that are no longer desired
@@ -117,7 +111,7 @@ pub(crate) async fn reconcile(
     // Start or restart workloads
     for (key, desired_req) in desired_indexed {
         if let Some(existing) = running.get(&key) {
-            if workloads_equal(&existing.spec, &desired_req) {
+            if existing.spec == desired_req {
                 continue;
             }
             info!(namespace = %key.0, name = %key.1, "restarting workload");
@@ -260,10 +254,10 @@ impl CliCommand for DevCommand {
         })
         .await?;
 
-        match load_state_file(&manifest_path).await {
-            Ok(cfg) => {
-                debug!("loaded manifest {:?}", cfg);
-                reconcile(&host, &router, &mut running, cfg.workloads, &manifest_dir).await;
+        match load_workloads(&manifest_path).await {
+            Ok(workloads) => {
+                debug!("loaded manifest {:?}", workloads);
+                reconcile(&host, &router, &mut running, workloads, &manifest_dir).await;
             }
             Err(e) => error!("failed to load manifest: {e:#}"),
         }
@@ -304,10 +298,10 @@ impl CliCommand for DevCommand {
                                 continue;
                             }
                             info!("manifest changed, reloading");
-                            match load_state_file(&manifest_path).await {
-                                Ok(cfg) => {
-                                    debug!("loaded manifest {:?}", cfg);
-                                    reconcile(&host, &router, &mut running, cfg.workloads, &manifest_dir).await;
+                            match load_workloads(&manifest_path).await {
+                                Ok(workloads) => {
+                                    debug!("loaded manifest {:?}", workloads);
+                                    reconcile(&host, &router, &mut running, workloads, &manifest_dir).await;
                                 }
                                 Err(e) => error!("failed to reload manifest: {e:#}"),
                             }
@@ -351,12 +345,14 @@ mod tests {
         dir
     }
 
-    fn workload(dir: &Path, name: &str, env: &str) -> crate::types::Workload {
-        serde_yaml::from_str(&format!(
-            "name: {name}\nnamespace: default\ncomponents:\n  - {{name: c, image: 'file://{}', poolSize: 0, maxInvocations: 0}}\nenvironment: {{V: '{env}'}}\n",
-            dir.join("c.wasm").display()
+    /// Workload `name` of manifest `default`, its one component started with
+    /// `V=<env>`. Images are relative to the directory `reconcile` is given.
+    fn workload(_dir: &Path, name: &str, env: &str) -> DevWorkload {
+        let manifest = crate::manifest::parse(&format!(
+            "apiVersion: meshx.co/v2\nmetadata: {{name: default}}\nworkloads:\n  {name}:\n    components:\n      - {{name: c, image: file://c.wasm, localResources: {{environment: {{V: '{env}'}}}}}}\n"
         ))
-        .unwrap()
+        .unwrap();
+        dev_workloads(&manifest).remove(0)
     }
 
     fn id_of(running: &HashMap<WorkloadKey, RunningWorkload>, name: &str) -> String {
@@ -377,21 +373,21 @@ mod tests {
             &host,
             &router,
             &mut running,
-            vec![workload(d, "a", "1"), workload(d, "b", "1")],
+            vec![workload(d, "alpha", "1"), workload(d, "beta", "1")],
             d,
         )
         .await;
         let mut started = host.started_names();
         started.sort();
-        assert_eq!(started, ["a", "b"]);
-        let (a1, b1) = (id_of(&running, "a"), id_of(&running, "b"));
+        assert_eq!(started, ["alpha", "beta"]);
+        let (a1, b1) = (id_of(&running, "alpha"), id_of(&running, "beta"));
 
         // Same manifest again: nothing restarts
         reconcile(
             &host,
             &router,
             &mut running,
-            vec![workload(d, "a", "1"), workload(d, "b", "1")],
+            vec![workload(d, "alpha", "1"), workload(d, "beta", "1")],
             d,
         )
         .await;
@@ -403,20 +399,27 @@ mod tests {
             &host,
             &router,
             &mut running,
-            vec![workload(d, "a", "2"), workload(d, "b", "1")],
+            vec![workload(d, "alpha", "2"), workload(d, "beta", "1")],
             d,
         )
         .await;
         assert_eq!(host.stopped(), std::slice::from_ref(&a1));
-        let a2 = id_of(&running, "a");
+        let a2 = id_of(&running, "alpha");
         assert_ne!(a1, a2);
-        assert_eq!(id_of(&running, "b"), b1);
+        assert_eq!(id_of(&running, "beta"), b1);
 
         // `b` leaves the manifest: stopped by its id
-        reconcile(&host, &router, &mut running, vec![workload(d, "a", "2")], d).await;
+        reconcile(
+            &host,
+            &router,
+            &mut running,
+            vec![workload(d, "alpha", "2")],
+            d,
+        )
+        .await;
         assert_eq!(host.stopped(), [a1, b1]);
         assert_eq!(running.len(), 1);
-        assert_eq!(id_of(&running, "a"), a2);
+        assert_eq!(id_of(&running, "alpha"), a2);
 
         // An empty manifest stops everything
         reconcile(&host, &router, &mut running, vec![], d).await;
@@ -469,40 +472,55 @@ mod tests {
         let router = DevRouter::default();
         let mut running = HashMap::new();
 
-        reconcile(&host, &router, &mut running, vec![workload(d, "a", "1")], d).await;
-        let old = id_of(&running, "a");
-        host.fail_with_err.lock().unwrap().insert("a".into());
-        reconcile(&host, &router, &mut running, vec![workload(d, "a", "2")], d).await;
+        reconcile(
+            &host,
+            &router,
+            &mut running,
+            vec![workload(d, "alpha", "1")],
+            d,
+        )
+        .await;
+        let old = id_of(&running, "alpha");
+        host.fail_with_err.lock().unwrap().insert("alpha".into());
+        reconcile(
+            &host,
+            &router,
+            &mut running,
+            vec![workload(d, "alpha", "2")],
+            d,
+        )
+        .await;
         assert_eq!(host.stopped(), [old]);
         assert!(running.is_empty());
 
         host.fail_with_err.lock().unwrap().clear();
-        reconcile(&host, &router, &mut running, vec![workload(d, "a", "2")], d).await;
+        reconcile(
+            &host,
+            &router,
+            &mut running,
+            vec![workload(d, "alpha", "2")],
+            d,
+        )
+        .await;
         assert_eq!(running.len(), 1);
     }
 
     #[tokio::test]
     async fn manifest_errors_name_the_file() {
         let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("state.yaml");
-        let err = load_state_file(&missing).await.unwrap_err();
-        assert!(format!("{err:#}").contains("state.yaml"), "{err:#}");
+        let path = dir.path().join("meshx.yaml");
+        let err = load_workloads(&path).await.unwrap_err();
+        assert!(format!("{err:#}").contains("meshx.yaml"), "{err:#}");
 
-        std::fs::write(&missing, "apiVersion: v1\nworkloads: [{name: a}]\n").unwrap();
-        let err = load_state_file(&missing).await.unwrap_err();
+        std::fs::write(&path, "apiVersion: v1\nworkloads: [{name: a}]\n").unwrap();
+        let err = format!("{:#}", load_workloads(&path).await.unwrap_err());
         assert!(
-            format!("{err:#}").contains("failed to parse manifest"),
-            "{err:#}"
+            err.contains("invalid manifest") && err.contains("meshx.yaml"),
+            "{err}"
         );
 
-        std::fs::write(&missing, "apiVersion: v1\nworkloads: []\n").unwrap();
-        assert!(
-            load_state_file(&missing)
-                .await
-                .unwrap()
-                .workloads
-                .is_empty()
-        );
+        std::fs::write(&path, "apiVersion: meshx.co/v2\nmetadata: {name: theme}\n").unwrap();
+        assert!(load_workloads(&path).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -516,11 +534,11 @@ mod tests {
             &host,
             &router,
             &mut running,
-            vec![workload(d, "a", "1"), workload(d, "b", "1")],
+            vec![workload(d, "alpha", "1"), workload(d, "beta", "1")],
             d,
         )
         .await;
-        let mut ids = vec![id_of(&running, "a"), id_of(&running, "b")];
+        let mut ids = vec![id_of(&running, "alpha"), id_of(&running, "beta")];
         router.bind_secrets(&ids[0], vec![]);
 
         stop_all(&host, &router, &mut running).await;

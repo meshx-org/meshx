@@ -1,0 +1,47 @@
+# An app with UI workloads, a server and the resources they use.
+apiVersion: meshx.co/v2
+metadata:
+  name: mail
+  label: Mail
+  icon: assets/icons/mail.svg
+  accent: rose
+workloads:
+  ui:
+    type: app
+    components: [ { name: mail-ui, image: file://./ui/mail.wasm } ]
+    hostInterfaces:
+      - !ref api-client
+      - ref: links
+        name: app-component
+        config:
+          filters:
+            - { action: VIEW, uri: "meshx://mail", categories: [launcher, browsable] }
+  server:
+    type: service
+    annotations: { meshx.co/replicas: "1" }
+    components:
+      - name: mail-server
+        image: file://./server/mail_server.wasm
+        maxConcurrency: 16
+        localResources:
+          environment: { MAIL_PUBLIC_URL: "${resources.api.url}" }
+    hostInterfaces:
+      - { ref: blobs, name: mail }
+      - { ref: outbound, name: deliver-mail }
+      - !ref api
+      - ref: cleanup
+        name: handler
+        config: { schedules: [ { cron: "0 3 * * *" } ] }
+      - { namespace: wasi, package: logging, interfaces: [logging] }
+resources:
+  links:    { type: intents }
+  content:  { type: records }
+  blobs:    { type: blobstore, params: { maxObjectBytes: 26214400 } }
+  outbound: { type: queue }
+  api:
+    type: http-server
+    params: { paths: [/api/, /.well-known/mail], methods: [GET, POST] }
+  api-client:
+    type: http-client
+    params: { url: "${resources.api.url}" }
+  cleanup:  { type: schedule }

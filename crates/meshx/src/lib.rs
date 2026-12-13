@@ -13,7 +13,6 @@ pub(crate) mod dev_secrets;
 pub(crate) mod dev_utils;
 pub mod host_control;
 pub mod inspect;
+pub mod manifest;
 pub mod new;
-/// Types for meshx
-pub(crate) mod types;
 pub(crate) mod wit;

@@ -1,0 +1,3 @@
+# No workloads: metadata and the files next to the manifest.
+apiVersion: meshx.co/v2
+metadata: { name: midnight, label: Midnight, icon: moon, accent: indigo }
