@@ -1,8 +1,9 @@
 //! `http-server`: HTTP requests delivered to a workload's
 //! `wasi:http/incoming-handler`.
 //!
-//! Locally each server gets its own host name, `<app>.localhost`, on
-//! `meshx dev`'s address; the host routes requests by it.
+//! Locally a server is reached at `<app>.localhost`, or `<id>.localhost` when
+//! packages share it, on `meshx dev`'s address; the host routes requests by
+//! that name. A second server in one app needs `params.host` of its own.
 
 use common::*;
 use serde::Deserialize;
@@ -49,19 +50,10 @@ impl Guest for HttpServer {
         let resource = resource(&request)?;
         let params: Params = parse(&resource.params, "").map_err(DriverError::InvalidParams)?;
 
-        let mut applications: Vec<&str> = resource
-            .consumers
-            .iter()
-            .map(|c| c.application.as_str())
-            .collect();
-        applications.sort_unstable();
         let host = params
             .host
             .clone()
-            .unwrap_or_else(|| match applications.first() {
-                Some(app) => format!("{app}.localhost"),
-                None => format!("{}.localhost", safe(&resource.declaration.uid)),
-            });
+            .unwrap_or_else(|| format!("{}.localhost", host_label(&resource.declaration.uid)));
         let port = address.rsplit_once(':').map(|(_, port)| port);
         let url = match port {
             Some(port) => format!("{scheme}://{host}:{port}"),
@@ -109,3 +101,29 @@ impl Guest for HttpServer {
 }
 
 common::export!(HttpServer with_types_in common);
+
+/// The DNS label a server is named by: its application (`<app>/<name>`), or
+/// the `id` of a shared one (`shared/<type>/<class>/<id>`). It depends only
+/// on the declaration, so it stays the same as consumers come and go.
+fn host_label(uid: &str) -> String {
+    let name = match uid.strip_prefix("shared/") {
+        Some(rest) => rest.rsplit('/').next().unwrap_or(rest),
+        None => uid.split('/').next().unwrap_or(uid),
+    };
+    let label: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let label = label.trim_matches('-');
+    if label.is_empty() {
+        "app".into()
+    } else {
+        label.chars().take(63).collect()
+    }
+}

@@ -98,6 +98,8 @@ rustls-pki-types = {workspace = true}
 which = {workspace = true}
 wit-component = {workspace = true}
 wit-parser = {workspace = true, features = ["std"]}
+# Checks params, metadata and binding config against the schemas drivers declare.
+jsonschema = {workspace = true}
 
 # Locking the WIT package cache
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -123,8 +125,6 @@ futures = {workspace = true}
 http = {workspace = true}
 # Builds test components from WIT.
 wit-component = {workspace = true, features = ["dummy-module"]}
-# Keeps the manifest parser in step with schemas/manifest-v2.schema.json.
-jsonschema = {workspace = true}
 
 [workspace.dependencies]
 anyhow = {version = "1", default-features = false}

@@ -381,6 +381,17 @@ interface types {
   ///   `{"source": <path in the package's files>, "at": <URL path>}`. The
   ///   target serves the files at `source`, from the files that
   ///   `workload-request.files` locates, under the URL path `at`.
+  /// - `served-image`: `content` is JSON of the form
+  ///   `{"image": <component image>, "at": <URL path>}`. The target serves
+  ///   the component's bytes, which `component-info.image` locates, at `at`.
+  /// - `served-content`: `content` itself is served at the URL path `name`,
+  ///   with `media-type` as its content type.
+  /// - `wash-workload`: `content` is a workload as JSON, in the form of
+  ///   `workload-request.spec`, for the target to run on a wasmCloud host.
+  /// - `egress-secret`: `content` is the resource's params as JSON, with
+  ///   `placeholder` added. Workloads of the applications that declare the
+  ///   resource send the placeholder; the target puts the secret in its
+  ///   place on requests to the params' destinations, and nowhere else.
   record artifact {
     /// The artifact's kind. A target MUST refuse a kind that it does not
     /// recognize rather than skip it.

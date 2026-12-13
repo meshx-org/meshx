@@ -74,7 +74,7 @@ pub(crate) fn dev_workloads(manifest: &Manifest) -> Vec<DevWorkload> {
 
 /// Load a component's bytes. `file://` paths are relative to `base_dir`, the
 /// manifest's directory.
-async fn fetch_wasm_image(
+pub(crate) async fn fetch_wasm_image(
     image_ref: &ImageRef,
     base_dir: &Path,
 ) -> anyhow::Result<(Vec<u8>, String)> {
