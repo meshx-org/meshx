@@ -15,8 +15,8 @@
 // never drift.
 wit_bindgen::generate!({
     path: [
-        "../../crates/meshx-query-store/wit/deps/meshx-query-0.2.0",
-        "wit",
+        "../../wit/query",
+        "../../wit/app-registry",
     ],
     world: "meshx:app-registry/app-registry",
     generate_all,

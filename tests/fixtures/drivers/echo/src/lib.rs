@@ -5,7 +5,7 @@
 //! logs more messages than the runner keeps.
 
 wit_bindgen::generate!({
-    path: "../../../../crates/meshx-driver/wit",
+    path: "../../../../wit/driver",
     world: "meshx:driver/render-driver",
     generate_all,
 });

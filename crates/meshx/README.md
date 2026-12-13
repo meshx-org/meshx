@@ -147,7 +147,7 @@ A workload binds a resource's interfaces with `!ref <resource>` in
 
 Drivers turn a manifest into what a target runs. A driver is a component that
 implements `meshx:driver@0.1.0`
-([`package.wit`](../meshx-driver/wit/package.wit)); meshx runs it sandboxed,
+([`package.wit`](../../wit/driver/package.wit)); meshx runs it sandboxed,
 with no network or files. For the `local` target, the one `meshx dev` runs,
 meshx has drivers built in:
 

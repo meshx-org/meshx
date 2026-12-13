@@ -1,6 +1,6 @@
 //! Runs drivers: the components that render a manifest's resources and
 //! workloads for a deployment target, under the `meshx:driver@0.1.0` contract
-//! in `crates/meshx-driver/wit`.
+//! in `wit/driver`.
 //!
 //! A driver runs here as it runs on a platform:
 //!
@@ -31,7 +31,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 mod bindings {
     wash_runtime::wasmtime::component::bindgen!({
-        path: "crates/meshx-driver/wit",
+        path: "wit/driver",
         world: "meshx:driver/render-driver",
         exports: { default: async },
         wasmtime_crate: wash_runtime::wasmtime,

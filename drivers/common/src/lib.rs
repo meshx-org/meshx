@@ -1,7 +1,7 @@
 //! What the local drivers share: the `meshx:driver` bindings and helpers.
 
 wit_bindgen::generate!({
-    path: "../../crates/meshx-driver/wit",
+    path: "../../wit/driver",
     world: "meshx:driver/render-driver",
     generate_all,
     pub_export_macro: true,

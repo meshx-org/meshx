@@ -24,8 +24,8 @@ use super::bindings::meshx::query::store::{Query, QueryResult, StoreError};
 
 pub mod bindings {
     wash_runtime::wasmtime::component::bindgen!({
-        path: "wit",
-        world: "adapter",
+        path: ["../../wit/query", "../../wit/query-host"],
+        world: "meshx:query-host/adapter",
         imports: { default: async | trappable },
         exports: { default: async },
         with: {

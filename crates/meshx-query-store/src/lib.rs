@@ -59,8 +59,8 @@ const UNIQUE_HASH_PREFIX: &str = "_meshx_uq_";
 
 pub mod bindings {
     wash_runtime::wasmtime::component::bindgen!({
-        path: "wit",
-        world: "query",
+        path: ["../../wit/query", "../../wit/query-host"],
+        world: "meshx:query-host/query",
         imports: { default: async | trappable },
         exports: { default: async },
         with: { "meshx:query/store.client": super::ClientHandle },

@@ -35,8 +35,7 @@ const COMPONENTS: &[&str] = &["app-registry"];
 fn main() {
     println!("cargo:rerun-if-changed=drivers");
     println!("cargo:rerun-if-changed=components");
-    println!("cargo:rerun-if-changed=crates/meshx-query-store/wit");
-    println!("cargo:rerun-if-changed=crates/meshx-driver/wit");
+    println!("cargo:rerun-if-changed=wit");
     println!("cargo:rerun-if-changed=schemas/app-metadata.schema.json");
     println!("cargo:rerun-if-env-changed=MESHX_PREBUILT_DRIVERS");
     println!("cargo:rerun-if-env-changed=MESHX_DRIVERS_TOOLCHAIN");
