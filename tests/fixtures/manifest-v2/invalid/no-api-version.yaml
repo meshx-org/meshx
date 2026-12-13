@@ -1,0 +1,2 @@
+# expect: `apiVersion` is missing
+metadata: { name: shop }

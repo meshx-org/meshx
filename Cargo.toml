@@ -114,6 +114,8 @@ tokio-rustls = {workspace = true}
 wat = {workspace = true, features = ["component-model"]}
 futures = {workspace = true}
 http = {workspace = true}
+# Keeps the manifest parser in step with schemas/manifest-v2.schema.json.
+jsonschema = {workspace = true}
 
 [workspace.dependencies]
 anyhow = {version = "1", default-features = false}
@@ -163,6 +165,7 @@ bytes = {version = "1", default-features = false}
 fastrand = {version = "2", default-features = false, features = ["std"]}
 futures = {version = "0.3", default-features = false, features = ["std", "async-await"]}
 http = {version = "1", default-features = false}
+jsonschema = {version = "0.66", default-features = false}
 jiff = {version = "0.2", default-features = false, features = ["std"]}
 oci-client = {version = "0.17", default-features = false, features = ["rustls-tls"]}
 rcgen = {version = "0.14.7", default-features = false}

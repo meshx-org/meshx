@@ -17,8 +17,15 @@ advisory or CVE IDs, so you can tell whether you need to upgrade.
 - `meshx inspect` shows a component's WIT imports and exports.
 - `meshx oci` pushes and pulls Wasm components to and from OCI registries.
 - `meshx wit` manages WIT dependencies.
-- `meshx dev` runs a component locally, reloading it when its source changes.
+- `meshx dev` runs a manifest's workloads locally, reloading them when the
+  manifest changes.
 - `meshx deploy` deploys a manifest to MeshX Cloud.
+- Manifests use `apiVersion: meshx.co/v2`, described by
+  `schemas/manifest-v2.schema.json`: wash-runtime workloads by name, and
+  Score-style resources whose outputs a workload reads as
+  `${resources.<name>.<output>}`. `meshx dev` reads `meshx.yaml` by default and
+  provisions `egress-secret` resources: a component gets a placeholder, and the
+  host sends the real value only to the secret's destinations.
 - `meshx auth` signs in with MeshX ID.
 - `meshx new`, `build`, `config`, `completion`, `doctor` and `update`.
 

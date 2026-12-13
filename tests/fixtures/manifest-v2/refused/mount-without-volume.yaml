@@ -1,0 +1,9 @@
+# expect: not one of the workload's `volumes`
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  api:
+    components:
+      - name: api
+        image: file://api.wasm
+        localResources: { volumeMounts: [ { name: data, mountPath: /data } ] }

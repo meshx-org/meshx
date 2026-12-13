@@ -1,0 +1,5 @@
+# expect: in `params`
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+resources:
+  api-client: { type: http-client, params: { url: "${resources.api.url}" } }

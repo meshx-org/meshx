@@ -1,0 +1,7 @@
+# expect: is not a version
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  api:
+    components: [ { name: api, image: file://api.wasm } ]
+    hostInterfaces: [ { namespace: wasi, package: http, version: "0.2" } ]

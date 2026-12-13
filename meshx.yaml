@@ -1,11 +1,10 @@
-apiVersion: meshx.co/v0
+apiVersion: meshx.co/v2
 metadata:
   name: demo-app
   annotations:
     meshx.cloud/app: demo-app
 workloads:
-  - name: tables
-    namespace: default
+  tables:
     components:
       - name: tables
         image: file://./examples/tables/target/wasm32-wasip2/release/tables.wasm
@@ -14,11 +13,8 @@ workloads:
     hostInterfaces:
       - namespace: meshx
         package: data
-        interfaces:
-          - schema
-        config:
-  - name: http-authz
-    namespace: default
+        interfaces: [schema]
+  http-authz:
     components:
       - name: http-authz
         image: file://./examples/http-authz/target/wasm32-wasip2/release/hello_authz.wasm
@@ -27,18 +23,12 @@ workloads:
     hostInterfaces:
       - namespace: meshx
         package: data
-        interfaces:
-          - schema
-        config:
+        interfaces: [schema]
       - namespace: wasi
         package: http
-        interfaces:
-          - incoming-handler
+        interfaces: [incoming-handler]
         config:
-          host: 'localhost'
+          host: localhost
       - namespace: meshx
         package: authz
-        interfaces:
-          - engine
-        config:
-resources:
+        interfaces: [engine]

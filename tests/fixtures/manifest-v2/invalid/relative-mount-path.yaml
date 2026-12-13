@@ -1,0 +1,10 @@
+# expect: must be absolute
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  api:
+    components:
+      - name: api
+        image: file://api.wasm
+        localResources: { volumeMounts: [ { name: v, mountPath: rel } ] }
+    volumes: [ { name: v, emptyDir: {} } ]

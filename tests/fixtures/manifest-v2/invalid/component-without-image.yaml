@@ -1,0 +1,6 @@
+# expect: missing field `image`
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  api:
+    components: [ { name: api } ]

@@ -108,6 +108,42 @@ Note: This quickstart requires the [Rust toolchain](https://www.rust-lang.org/to
 
 _Run `meshx --help` or `meshx <command> --help` for detailed usage information._
 
+## The manifest
+
+`meshx dev` and `meshx deploy` read a `meshx.co/v2` manifest, `meshx.yaml` by
+default. Workloads are wash-runtime workloads. Resources are
+[Score](https://docs.score.dev/)-style, and a workload reads a resource's
+outputs as `${resources.<name>.<output>}`:
+
+```yaml
+apiVersion: meshx.co/v2
+metadata:
+  name: github-sync
+workloads:
+  sync:
+    components:
+      - name: sync
+        image: file://./target/wasm32-wasip2/release/sync.wasm
+        localResources:
+          environment:
+            GITHUB_TOKEN: ${resources.github-token.placeholder}
+resources:
+  github-token:
+    type: egress-secret
+    params:
+      fromEnv: GITHUB_TOKEN
+      destinations: [https://api.github.com]
+```
+
+[`schemas/manifest-v2.schema.json`](../../schemas/manifest-v2.schema.json)
+describes the format; point your editor's YAML support at it to check a
+manifest as you write it. `file://` paths are relative to the manifest.
+
+`meshx dev` provisions `egress-secret` resources: the component gets a
+placeholder, and the host puts the real value into outgoing requests to the
+listed `destinations` only. It doesn't provision other resource types or
+bindings (`!ref`) yet.
+
 ### Shell Completion
 
 #### Zsh

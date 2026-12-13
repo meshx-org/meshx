@@ -1,0 +1,6 @@
+# expect: workload name `Api`
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  Api:
+    components: [ { name: api, image: file://api.wasm } ]

@@ -1,0 +1,5 @@
+# expect: missing field `type`
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+resources:
+  orders: { params: {} }
