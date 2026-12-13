@@ -26,7 +26,7 @@ use std::time::Duration;
 use anyhow::{Context as _, anyhow, bail};
 use wash_runtime::wasmtime::component::types::ComponentItem;
 use wash_runtime::wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
-use wash_runtime::wasmtime::{self, Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
+use wash_runtime::wasmtime::{self, Config, Engine, ResourceLimiter, Store};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 mod bindings {
@@ -75,7 +75,8 @@ const MAX_LOG_MESSAGE_BYTES: usize = 8 * 1024;
 pub struct Limits {
     /// How long one call may take, from instantiation to its result.
     pub timeout: Duration,
-    /// The most linear memory one instance may grow to, in bytes.
+    /// The most linear memory one call may use, over all of its memories
+    /// together, in bytes.
     pub max_memory_bytes: usize,
 }
 
@@ -129,7 +130,17 @@ pub struct DriverHost {
     linker: Linker<State>,
     limits: Limits,
     log: LogSink,
-    ticker: Arc<AtomicBool>,
+    ticker: Arc<Ticker>,
+}
+
+/// Keeps the epoch thread running. The host and every driver it loaded hold
+/// one, so a driver's deadline keeps counting after its host is dropped.
+struct Ticker(Arc<AtomicBool>);
+
+impl Drop for Ticker {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
 }
 
 impl DriverHost {
@@ -154,9 +165,10 @@ impl DriverHost {
             .map_err(|e| anyhow!("{e:?}"))
             .context("failed to link the render-driver world")?;
 
-        // Calls are timed by epochs; the thread stops when the host is dropped.
-        let ticker = Arc::new(AtomicBool::new(true));
-        let running = Arc::clone(&ticker);
+        // Calls are timed by epochs; the thread stops when the host and all
+        // of its drivers are dropped.
+        let ticking_flag = Arc::new(AtomicBool::new(true));
+        let running = Arc::clone(&ticking_flag);
         let ticking = engine.clone();
         std::thread::Builder::new()
             .name("meshx-driver-epoch".into())
@@ -173,7 +185,7 @@ impl DriverHost {
             linker,
             limits,
             log: Arc::new(trace_log),
-            ticker,
+            ticker: Arc::new(Ticker(ticking_flag)),
         })
     }
 
@@ -230,13 +242,8 @@ impl DriverHost {
             pre,
             limits: self.limits,
             log: Arc::clone(&self.log),
+            _ticker: Arc::clone(&self.ticker),
         })
-    }
-}
-
-impl Drop for DriverHost {
-    fn drop(&mut self) {
-        self.ticker.store(false, Ordering::Relaxed);
     }
 }
 
@@ -287,6 +294,7 @@ pub struct Driver {
     pre: RenderDriverPre<State>,
     limits: Limits,
     log: LogSink,
+    _ticker: Arc<Ticker>,
 }
 
 impl Driver {
@@ -353,10 +361,7 @@ impl Driver {
     }
 
     async fn instantiate(&self) -> anyhow::Result<(Store<State>, RenderDriver)> {
-        let limits = StoreLimitsBuilder::new()
-            .memory_size(self.limits.max_memory_bytes)
-            .trap_on_grow_failure(true)
-            .build();
+        let limits = StoreBudget::new(self.limits.max_memory_bytes);
         let state = State {
             wasi: deterministic_wasi(),
             table: ResourceTable::new(),
@@ -464,10 +469,85 @@ impl wasmtime_wasi::HostMonotonicClock for Epoch {
     }
 }
 
+/// Instances, memories and tables one call's store may create. A component
+/// needs a handful of each; the bytes are what `Limits` bounds.
+const MAX_INSTANCES: usize = 1_000;
+const MAX_MEMORIES: usize = 100;
+const MAX_TABLES: usize = 100;
+/// Table elements over all of a call's tables.
+const MAX_TABLE_ELEMENTS: usize = 1_000_000;
+
+/// What one call's store may grow to, counted over all of its memories and
+/// tables: wasmtime's own limits apply to each one separately.
+struct StoreBudget {
+    max_memory_bytes: usize,
+    memory_bytes: usize,
+    table_elements: usize,
+}
+
+impl StoreBudget {
+    fn new(max_memory_bytes: usize) -> Self {
+        Self {
+            max_memory_bytes,
+            memory_bytes: 0,
+            table_elements: 0,
+        }
+    }
+}
+
+impl ResourceLimiter for StoreBudget {
+    // Called with `current` 0 when a memory or table is created, so the
+    // totals always include every one that exists.
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let total = (self.memory_bytes.saturating_sub(current)).saturating_add(desired);
+        if total > self.max_memory_bytes {
+            wasmtime::bail!(
+                "the driver's memory would grow to {total} bytes, past its limit of {}",
+                self.max_memory_bytes
+            );
+        }
+        self.memory_bytes = total;
+        Ok(true)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let total = (self.table_elements.saturating_sub(current)).saturating_add(desired);
+        if total > MAX_TABLE_ELEMENTS {
+            wasmtime::bail!(
+                "the driver's tables would grow to {total} elements, past {MAX_TABLE_ELEMENTS}"
+            );
+        }
+        self.table_elements = total;
+        Ok(true)
+    }
+
+    fn instances(&self) -> usize {
+        MAX_INSTANCES
+    }
+
+    fn memories(&self) -> usize {
+        MAX_MEMORIES
+    }
+
+    fn tables(&self) -> usize {
+        MAX_TABLES
+    }
+}
+
 struct State {
     wasi: WasiCtx,
     table: ResourceTable,
-    limits: StoreLimits,
+    limits: StoreBudget,
     driver: String,
     log: LogSink,
     logged: usize,

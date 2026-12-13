@@ -200,6 +200,39 @@ async fn a_driver_that_never_returns_runs_out_of_time() -> anyhow::Result<()> {
     Ok(())
 }
 
+// A driver outlives the host that loaded it, and its calls are still timed.
+#[test]
+fn a_driver_runs_out_of_time_after_its_host_is_dropped() -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let driver = runtime.block_on(async {
+        let (host, _) = host(Limits {
+            timeout: Duration::from_millis(300),
+            ..Limits::default()
+        });
+        host.load("echo", echo()).await
+    })?;
+    // An untimed loop never yields, and would hang any runtime it ran on, so
+    // it gets a thread of its own that the test can give up on.
+    let (sent, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let result = runtime.block_on(driver.provision(provision(r#""loop""#)));
+        let _ = sent.send(result.map(|_| ()));
+    });
+    let error = received
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the call kept running past its deadline")
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("didn't finish `provision` within 300ms"),
+        "{error:#}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_driver_that_allocates_without_end_runs_out_of_memory() -> anyhow::Result<()> {
     let (host, _) = host(Limits {
