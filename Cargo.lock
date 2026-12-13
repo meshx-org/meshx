@@ -6593,7 +6593,8 @@ dependencies = [
 [[package]]
 name = "wash-runtime"
 version = "2.13.1"
-source = "git+https://github.com/wasmCloud/wasmCloud.git?tag=v2.13.1#d3c15be871f65b82a60cd33ba80aa7d450fa7dc7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a0ea61e6774825169547800abd3b25757f53883553589c0dfe3efddbf50ea36"
 dependencies = [
  "anyhow",
  "arc-swap",
