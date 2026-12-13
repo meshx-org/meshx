@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, ensure};
 use clap::Args;
 use serde_json::{Map, Value, json};
+
+use crate::dev_render::{LocalInputs, load_seed, state_path};
 use tracing::instrument;
 
 use crate::cli::{CliCommand, CliContext, CommandOutput};
@@ -103,19 +105,21 @@ impl CliCommand for RenderCommand {
     }
 }
 
-/// The inputs `meshx dev` passes the local drivers, with its defaults.
-pub(crate) fn local_inputs(ctx: &CliContext) -> Map<String, Value> {
-    let blobstore = ctx.data_dir().join(super::dev::DEV_BLOBSTORE_DIR);
-    let Value::Object(inputs) = json!({
-        "address": "localhost:8000",
-        "scheme": "http",
-        "filesUrl": "http://localhost:8000/_meshx/files",
-        "blobstoreRoot": blobstore.display().to_string(),
-        "seed": "render",
-    }) else {
-        unreachable!()
+/// The inputs `meshx dev` passes the local drivers, with its default
+/// addresses and the project's seed, so placeholders match a dev session's.
+fn local_inputs(ctx: &CliContext) -> Map<String, Value> {
+    let http: std::net::SocketAddr = ([0, 0, 0, 0], 8080).into();
+    let inputs = LocalInputs {
+        http,
+        tls: false,
+        files: LocalInputs::default_files_address(http),
+        blobstore_root: ctx.data_dir().join(super::dev::DEV_BLOBSTORE_DIR),
+        seed: load_seed(&state_path(&ctx.data_dir(), ctx.project_dir())),
     };
-    inputs
+    match inputs.to_json() {
+        Value::Object(inputs) => inputs,
+        _ => Map::new(),
+    }
 }
 
 fn summary(rendered: &Rendered) -> Value {

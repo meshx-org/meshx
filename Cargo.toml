@@ -53,7 +53,10 @@ etcetera = {workspace = true}
 figment = {workspace = true, features = ["json", "env", "yaml", "toml"]}
 flate2 = {workspace = true}
 fastrand = {workspace = true}
-hyper = {workspace = true}
+hyper = {workspace = true, features = ["server", "http1"]}
+# The files meshx dev serves besides workloads.
+hyper-util = {workspace = true, features = ["tokio"]}
+http-body-util = {workspace = true}
 jiff = {workspace = true}
 oci-client = {workspace = true}
 meshx_client = {path = "./crates/meshx-client", default-features = false, features = ["rustls-tls"]}
@@ -139,6 +142,8 @@ fiber-authz-cedar = {git = "https://github.com/meshx-org/fiber.git", branch = "m
 figment = {version = "0.10", default-features = false}
 flate2 = {version = "1.1", default-features = false}
 hyper = {version = "1", default-features = false}
+hyper-util = {version = "0.1", default-features = false}
+http-body-util = {version = "0.1", default-features = false}
 notify = "8.2"
 reqwest = {version = "0.12", default-features = false, features = ["json", "rustls-tls"]}
 semver = {version = "1", default-features = false}

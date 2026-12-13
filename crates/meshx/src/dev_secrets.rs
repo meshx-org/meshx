@@ -17,12 +17,6 @@ use wash_runtime::host::egress_credential::{
     mint_placeholder, validate_placeholder_prefix,
 };
 
-/// The resource type `meshx dev` provisions as an egress secret.
-pub(crate) const RESOURCE_TYPE: &str = "egress-secret";
-
-/// The one output an egress secret has: the placeholder a component sends.
-pub(crate) const OUTPUT: &str = "placeholder";
-
 /// The largest secret file read.
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
@@ -69,7 +63,19 @@ impl EgressCredentialSource for Captured {
 impl SecretParams {
     /// Read the value and mint a placeholder for it. `base_dir` resolves a
     /// relative `fromFile` (the manifest's directory).
+    #[cfg(test)]
     pub(crate) fn mint(&self, base_dir: &Path) -> anyhow::Result<EgressSecret> {
+        self.mint_as(base_dir, None)
+    }
+
+    /// As [`Self::mint`], with `placeholder` as the placeholder if given: the
+    /// one the render put in the workloads' environment. It must still have
+    /// the prefix and the shape a minted one has.
+    pub(crate) fn mint_as(
+        &self,
+        base_dir: &Path,
+        placeholder: Option<&str>,
+    ) -> anyhow::Result<EgressSecret> {
         let valid_env = |key: &str| !key.is_empty() && !key.contains(['=', '\0']);
 
         let value = match (self.from_env.as_deref(), self.from_file.as_deref()) {
@@ -104,12 +110,18 @@ impl SecretParams {
             .map(|r| route(r))
             .collect::<anyhow::Result<Vec<_>>>()?;
 
-        let secret = EgressSecret::new(
-            mint_placeholder(prefix, 0)?,
-            Arc::new(Captured(value)),
-            self.form()?,
-        )?
-        .for_destinations(destinations)?;
+        let placeholder = match placeholder {
+            Some(placeholder) => {
+                ensure!(
+                    placeholder.starts_with(prefix),
+                    "the placeholder doesn't start with `placeholderPrefix`"
+                );
+                placeholder.to_string()
+            }
+            None => mint_placeholder(prefix, 0)?,
+        };
+        let secret = EgressSecret::new(placeholder, Arc::new(Captured(value)), self.form()?)?
+            .for_destinations(destinations)?;
         if routes.is_empty() {
             Ok(secret.any_route())
         } else {
@@ -326,6 +338,26 @@ mod tests {
         .unwrap();
         assert!(secret.placeholder().starts_with("ghp_"));
         assert_eq!(secret.routes().len(), 2);
+    }
+
+    #[test]
+    fn a_given_placeholder_is_used_if_it_has_the_prefix_and_shape() {
+        let dir = dir_with_token();
+        let given = format!("ghp_wash_ph_{}", "a1".repeat(20));
+        let params = SecretParams {
+            placeholder_prefix: Some("ghp_".into()),
+            ..params()
+        };
+        let secret = params.mint_as(dir.path(), Some(&given)).unwrap();
+        assert_eq!(secret.placeholder(), given);
+
+        let unprefixed = format!("wash_ph_{}", "a1".repeat(20));
+        assert!(params.mint_as(dir.path(), Some(&unprefixed)).is_err());
+        assert!(
+            params
+                .mint_as(dir.path(), Some("ghp_wash_ph_short"))
+                .is_err()
+        );
     }
 
     #[test]

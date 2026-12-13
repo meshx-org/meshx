@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context as _, bail, ensure};
+use anyhow::{Context as _, bail};
+use serde_json::Value;
 use wash_runtime::host::HostApi;
 use wash_runtime::host::allowed_hosts::AllowedHost;
 use wash_runtime::host::egress_credential::EgressSecret;
@@ -10,66 +11,66 @@ use wash_runtime::oci;
 use wash_runtime::types;
 
 use crate::dev_router::DevRouter;
-use crate::dev_secrets;
-use crate::manifest::{self, HostInterface, ImageRef, Manifest, Placeholder};
+use crate::dev_secrets::SecretParams;
+use crate::manifest::ImageRef;
+use crate::render::spec::{LocalResourcesSpec, WorkloadSpec};
 
 pub(crate) type WorkloadKey = (String, String); // (namespace, name)
 
-/// A workload as `meshx dev` runs it: the manifest's workload and every
-/// resource it reads, so a change to either restarts it.
+/// A workload as `meshx dev` runs it: the spec its driver rendered, and the
+/// egress secrets of its application. A change to either restarts it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DevWorkload {
-    /// The manifest's `metadata.name`.
-    pub namespace: String,
-    pub name: String,
-    pub workload: manifest::Workload,
-    /// The resources the workload's placeholders and bindings name.
-    pub resources: BTreeMap<String, manifest::Resource>,
+    pub spec: WorkloadSpec,
+    pub secrets: Vec<DevSecret>,
+}
+
+/// An `egress-secret` artifact: the resource's params, the placeholder the
+/// render gave it, and the directory a relative `fromFile` is in.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DevSecret {
+    pub uid: String,
+    pub params: SecretParams,
+    pub placeholder: String,
+    pub base_dir: PathBuf,
+}
+
+impl DevSecret {
+    /// Read an `egress-secret` artifact's content.
+    pub(crate) fn from_artifact(
+        uid: &str,
+        content: &[u8],
+        base_dir: &Path,
+    ) -> anyhow::Result<Self> {
+        let mut content: serde_json::Map<String, Value> = serde_json::from_slice(content)
+            .with_context(|| {
+                format!("the `egress-secret` artifact of `{uid}` is not a JSON object")
+            })?;
+        let placeholder = match content.remove("placeholder") {
+            Some(Value::String(placeholder)) => placeholder,
+            _ => bail!("the `egress-secret` artifact of `{uid}` has no `placeholder`"),
+        };
+        let params = serde_json::from_value(Value::Object(content))
+            .with_context(|| format!("invalid `params` for resource `{uid}`"))?;
+        Ok(Self {
+            uid: uid.to_string(),
+            params,
+            placeholder,
+            base_dir: base_dir.to_path_buf(),
+        })
+    }
+
+    fn mint(&self) -> anyhow::Result<EgressSecret> {
+        self.params
+            .mint_as(&self.base_dir, Some(&self.placeholder))
+            .with_context(|| format!("invalid `params` for resource `{}`", self.uid))
+    }
 }
 
 impl DevWorkload {
     pub(crate) fn key(&self) -> WorkloadKey {
-        (self.namespace.clone(), self.name.clone())
+        (self.spec.namespace.clone(), self.spec.name.clone())
     }
-}
-
-/// The manifest's workloads, each with the resources it reads.
-pub(crate) fn dev_workloads(manifest: &Manifest) -> Vec<DevWorkload> {
-    manifest
-        .workloads
-        .iter()
-        .map(|(name, workload)| {
-            let mut used: Vec<String> = workload
-                .host_interfaces
-                .iter()
-                .filter_map(|entry| match entry {
-                    HostInterface::Binding(binding) => Some(binding.resource.clone()),
-                    HostInterface::Wit(_) => None,
-                })
-                .collect();
-            for local in workload.local_resources() {
-                for value in local.environment.values().chain(local.config.values()) {
-                    // The manifest was checked, so placeholders parse.
-                    used.extend(
-                        manifest::placeholders(value)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|p| p.resource),
-                    );
-                }
-            }
-            let resources = used
-                .into_iter()
-                .filter_map(|r| Some((r.clone(), manifest.resources.get(&r)?.clone())))
-                .collect();
-            DevWorkload {
-                namespace: manifest.metadata.name.clone(),
-                name: name.clone(),
-                workload: workload.clone(),
-                resources,
-            }
-        })
-        .collect()
 }
 
 /// Load a component's bytes. `file://` paths are relative to `base_dir`, the
@@ -102,6 +103,11 @@ pub(crate) async fn fetch_wasm_image(
     }
 }
 
+/// An image as a rendered spec writes it: `oci://…` or `file://<absolute>`.
+pub(crate) fn image_ref(image: &str) -> anyhow::Result<ImageRef> {
+    serde_json::from_value(Value::String(image.to_string())).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
 /// Parse one policy list, naming the field and the entry that is wrong.
 fn policy<T>(entries: &[String], field: &str) -> anyhow::Result<Arc<[T]>>
 where
@@ -116,31 +122,16 @@ where
         .collect()
 }
 
-/// wash's local resources from the manifest's, with placeholders already
-/// replaced. `allowedHosts` unset allows any host, as upstream `wash dev`.
-fn local_resources(
-    local: &manifest::LocalResources,
-    resolve: &mut impl FnMut(&Placeholder) -> anyhow::Result<String>,
-) -> anyhow::Result<types::LocalResources> {
-    let substituted = |values: &BTreeMap<String, String>,
-                       field: &str,
-                       resolve: &mut dyn FnMut(&Placeholder) -> anyhow::Result<String>|
-     -> anyhow::Result<HashMap<String, String>> {
-        values
-            .iter()
-            .map(|(key, value)| {
-                let value = manifest::substitute(value, &mut *resolve)
-                    .with_context(|| format!("in `{field}.{key}`"))?;
-                Ok((key.clone(), value))
-            })
-            .collect()
-    };
+/// wash's local resources from a rendered spec's, whose placeholders the
+/// render already replaced. `allowedHosts` unset allows any host, as
+/// upstream `wash dev`.
+fn local_resources(local: &LocalResourcesSpec) -> anyhow::Result<types::LocalResources> {
     let defaults = types::LocalResources::default();
     Ok(types::LocalResources {
         memory_limit_mb: local.memory_limit_mb.unwrap_or(defaults.memory_limit_mb),
         cpu_limit: local.cpu_limit.unwrap_or(defaults.cpu_limit),
-        environment: substituted(&local.environment, "environment", resolve)?,
-        config: substituted(&local.config, "config", resolve)?,
+        environment: local.environment.clone().into_iter().collect(),
+        config: local.config.clone().into_iter().collect(),
         volume_mounts: local
             .volume_mounts
             .iter()
@@ -162,82 +153,30 @@ fn local_resources(
     })
 }
 
-/// The egress secrets the workload's placeholders name, minted for this
-/// start. `meshx dev` provisions no other resource type yet.
-fn mint_secrets(
-    dev: &DevWorkload,
-    base_dir: &Path,
-) -> anyhow::Result<BTreeMap<String, EgressSecret>> {
-    for entry in &dev.workload.host_interfaces {
-        if let HostInterface::Binding(binding) = entry {
-            bail!(
-                "`meshx dev` can't bind `ref: {}` yet: binding a resource needs its driver",
-                binding.resource
-            );
-        }
-    }
-    dev.resources
-        .iter()
-        .map(|(name, resource)| {
-            ensure!(
-                resource.resource_type == dev_secrets::RESOURCE_TYPE,
-                "`meshx dev` can't provision resource `{name}` yet: it only provisions \
-                 `{}` resources, and `{name}` is a `{}`",
-                dev_secrets::RESOURCE_TYPE,
-                resource.resource_type
-            );
-            let params: dev_secrets::SecretParams =
-                serde_json::from_value(serde_json::Value::Object(resource.params.clone()))
-                    .with_context(|| format!("invalid `params` for resource `{name}`"))?;
-            let secret = params
-                .mint(base_dir)
-                .with_context(|| format!("invalid `params` for resource `{name}`"))?;
-            Ok((name.clone(), secret))
-        })
-        .collect()
-}
-
-/// Start a manifest workload and return the host's id for it.
+/// Start a rendered workload and return the host's id for it.
 ///
-/// The egress secrets it reads are minted and bound to that id on `router`
-/// before it starts; each `${resources.<secret>.placeholder}` gets the
-/// placeholder. `base_dir` (the manifest's directory) resolves relative
-/// `file://` images, `hostPath` volumes and secret files.
+/// Its application's egress secrets are minted and bound to that id on
+/// `router` before it starts; the render already put their placeholders where
+/// the manifest read them. The spec's paths are absolute.
 pub(crate) async fn workload_start(
     host: &impl HostApi,
     router: &DevRouter,
     dev: DevWorkload,
-    base_dir: &Path,
 ) -> anyhow::Result<String> {
-    let secrets = mint_secrets(&dev, base_dir)?;
-    let mut resolve = |p: &Placeholder| -> anyhow::Result<String> {
-        let secret = secrets
-            .get(&p.resource)
-            .with_context(|| format!("resource `{}` is not provisioned", p.resource))?;
-        ensure!(
-            p.output == dev_secrets::OUTPUT,
-            "`{}` is an `{}`, whose only output is `{}`, not `{}`",
-            p.resource,
-            dev_secrets::RESOURCE_TYPE,
-            dev_secrets::OUTPUT,
-            p.output
-        );
-        Ok(secret.placeholder().to_string())
-    };
-
-    let DevWorkload {
-        namespace,
-        name,
-        workload,
-        resources: _,
-    } = dev;
+    let secrets = dev
+        .secrets
+        .iter()
+        .map(DevSecret::mint)
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let spec = dev.spec;
 
     let mut components = Vec::new();
-    for component in workload.components() {
-        let (bytes, digest) = fetch_wasm_image(&component.image, base_dir)
+    for component in &spec.components {
+        let image = image_ref(&component.image)?;
+        let (bytes, digest) = fetch_wasm_image(&image, Path::new("/"))
             .await
             .with_context(|| format!("failed to load component `{}`", component.name))?;
-        let local_resources = local_resources(&component.local_resources, &mut resolve)
+        let local_resources = local_resources(&component.local_resources)
             .with_context(|| format!("in component `{}`", component.name))?;
         components.push(types::Component {
             // The runtime identifies components by name (logs, per-component
@@ -256,15 +195,15 @@ pub(crate) async fn workload_start(
         });
     }
 
-    let service = match &workload.service {
+    let service = match &spec.service {
         Some(service) => {
-            let (bytes, digest) = fetch_wasm_image(&service.image, base_dir)
+            let (bytes, digest) = fetch_wasm_image(&image_ref(&service.image)?, Path::new("/"))
                 .await
                 .context("failed to load the service")?;
             Some(types::Service {
                 bytes: bytes.into(),
                 digest: (!digest.is_empty()).then_some(digest),
-                local_resources: local_resources(&service.local_resources, &mut resolve)
+                local_resources: local_resources(&service.local_resources)
                     .context("in `service`")?,
                 max_restarts: service.max_restarts.unwrap_or(0),
             })
@@ -272,53 +211,54 @@ pub(crate) async fn workload_start(
         None => None,
     };
 
-    let host_interfaces = workload
+    let host_interfaces = spec
         .host_interfaces
         .iter()
-        .filter_map(|entry| match entry {
-            HostInterface::Wit(wit) => Some(wit),
-            // Refused by `mint_secrets` above.
-            HostInterface::Binding(_) => None,
-        })
-        .map(|wit| {
+        .map(|entry| {
             Ok(wash_runtime::wit::WitInterface {
-                namespace: wit.namespace.clone(),
-                package: wit.package.clone(),
-                interfaces: wit.interfaces.iter().cloned().collect(),
-                version: wit
+                namespace: entry.namespace.clone(),
+                package: entry.package.clone(),
+                interfaces: entry.interfaces.iter().cloned().collect(),
+                version: entry
                     .version
                     .as_deref()
                     .map(semver::Version::parse)
-                    .transpose()?,
-                config: HashMap::from_iter(wit.config.clone()).into(),
-                name: wit.name.clone(),
+                    .transpose()
+                    .with_context(|| {
+                        format!(
+                            "`{}:{}` has an invalid version",
+                            entry.namespace, entry.package
+                        )
+                    })?,
+                config: HashMap::from_iter(entry.config.clone()).into(),
+                name: entry.name.clone(),
             })
         })
         .collect::<anyhow::Result<_>>()?;
 
-    let volumes = workload
+    let volumes = spec
         .volumes
         .iter()
         .map(|volume| types::Volume {
             name: volume.name.clone(),
-            volume_type: match (&volume.host_path, &volume.empty_dir) {
-                (Some(host_path), _) => types::VolumeType::HostPath(types::HostPathVolume {
-                    local_path: base_dir.join(&host_path.local_path).display().to_string(),
+            volume_type: match &volume.host_path {
+                Some(local_path) => types::VolumeType::HostPath(types::HostPathVolume {
+                    local_path: local_path.clone(),
                 }),
-                _ => types::VolumeType::EmptyDir(types::EmptyDirVolume {}),
+                None => types::VolumeType::EmptyDir(types::EmptyDirVolume {}),
             },
         })
         .collect();
 
     let workload_id = uuid::Uuid::new_v4().to_string();
-    router.bind_secrets(&workload_id, secrets.into_values().collect());
+    router.bind_secrets(&workload_id, secrets);
 
     let request = types::WorkloadStartRequest {
         workload_id: workload_id.clone(),
         workload: types::Workload {
-            namespace,
-            name,
-            annotations: workload.annotations.into_iter().collect(),
+            namespace: spec.namespace,
+            name: spec.name,
+            annotations: spec.annotations.into_iter().collect(),
             service,
             components,
             host_interfaces,
@@ -495,10 +435,13 @@ pub(crate) mod fake_host {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use wash_runtime::host::http::Router as _;
 
     use super::fake_host::FakeHost;
     use super::*;
+    use crate::render::spec::{ComponentSpec, VolumeSpec};
 
     const TOKEN: &str = "synthetic-credential-0123456789";
 
@@ -511,36 +454,58 @@ mod tests {
         dir
     }
 
-    /// The `app` workload of a manifest with two components; `api` reads
-    /// the `api-token` egress secret. `extra` is appended to the workload.
-    fn manifest(extra: &str) -> Manifest {
-        manifest::parse(&format!(
-            r#"apiVersion: meshx.co/v2
-metadata: {{name: shop}}
-workloads:
-  app:
-    components:
-      - name: api
-        image: file://c.wasm
-        localResources:
-          environment: {{API_TOKEN: "${{resources.api-token.placeholder}}", ONLY_API: "1"}}
-          config: {{level: debug}}
-      - name: worker
-        image: file://./c.wasm
-        localResources: {{allowedHosts: [api.example.com]}}
-{extra}
-resources:
-  api-token:
-    type: egress-secret
-    params: {{fromFile: token, destinations: ['https://api.example.com']}}
-  orders: {{type: records}}
-"#
-        ))
-        .unwrap()
+    fn placeholder() -> String {
+        format!("wash_ph_{}", "x7".repeat(20))
     }
 
-    fn workload(extra: &str) -> DevWorkload {
-        dev_workloads(&manifest(extra)).remove(0)
+    /// The rendered `app` workload of `shop`, with two components; `api`
+    /// reads the `api-token` egress secret.
+    fn workload(dir: &Path) -> DevWorkload {
+        let image = format!("file://{}", dir.join("c.wasm").display());
+        let component = |name: &str, local: LocalResourcesSpec| ComponentSpec {
+            name: name.into(),
+            image: image.clone(),
+            digest: "sha256:00".into(),
+            local_resources: local,
+            ..ComponentSpec::default()
+        };
+        DevWorkload {
+            spec: WorkloadSpec {
+                namespace: "shop".into(),
+                name: "app".into(),
+                components: vec![
+                    component(
+                        "api",
+                        LocalResourcesSpec {
+                            environment: BTreeMap::from([
+                                ("API_TOKEN".into(), placeholder()),
+                                ("ONLY_API".into(), "1".into()),
+                            ]),
+                            config: BTreeMap::from([("level".into(), "debug".into())]),
+                            ..LocalResourcesSpec::default()
+                        },
+                    ),
+                    component(
+                        "worker",
+                        LocalResourcesSpec {
+                            allowed_hosts: Some(vec!["api.example.com".into()]),
+                            ..LocalResourcesSpec::default()
+                        },
+                    ),
+                ],
+                ..WorkloadSpec::default()
+            },
+            secrets: vec![DevSecret {
+                uid: "shop/api-token".into(),
+                params: SecretParams {
+                    from_file: Some("token".into()),
+                    destinations: vec!["https://api.example.com".into()],
+                    ..SecretParams::default()
+                },
+                placeholder: placeholder(),
+                base_dir: dir.to_path_buf(),
+            }],
+        }
     }
 
     fn resources<'a>(
@@ -556,41 +521,21 @@ resources:
     }
 
     #[test]
-    fn a_workload_carries_the_resources_it_reads_and_no_others() {
-        let dev = workload("");
-        assert_eq!(dev.key(), ("shop".to_string(), "app".to_string()));
-        assert_eq!(dev.resources.keys().collect::<Vec<_>>(), ["api-token"]);
-    }
+    fn a_secret_artifact_is_its_params_and_placeholder() {
+        let dir = project();
+        let content = serde_json::json!({
+            "fromFile": "token",
+            "destinations": ["https://api.example.com"],
+            "placeholder": placeholder(),
+        });
+        let secret =
+            DevSecret::from_artifact("shop/t", content.to_string().as_bytes(), dir.path()).unwrap();
+        assert_eq!(secret.placeholder, placeholder());
+        assert_eq!(secret.params.from_file.as_deref(), Some(Path::new("token")));
 
-    #[test]
-    fn a_change_to_the_workload_or_a_resource_it_reads_is_a_change() {
-        let base = workload("");
-        assert_eq!(base, workload(""));
-        for extra in [
-            "    annotations: {meshx.co/note: b}",
-            "    hostInterfaces: [{namespace: wasi, package: http, interfaces: [incoming-handler]}]",
-            "    volumes: [{name: v, emptyDir: {}}]",
-        ] {
-            assert_ne!(base, workload(extra), "{extra}");
-        }
-        let mut changed = base.clone();
-        changed
-            .resources
-            .get_mut("api-token")
-            .unwrap()
-            .params
-            .insert("routes".into(), serde_json::json!(["/v1"]));
-        assert_ne!(base, changed, "a resource it reads");
-
-        // A resource nothing in the workload reads changes nothing
-        let mut unrelated = manifest("");
-        unrelated
-            .resources
-            .get_mut("orders")
-            .unwrap()
-            .params
-            .insert("x".into(), serde_json::json!(1));
-        assert_eq!(base, dev_workloads(&unrelated).remove(0));
+        let err = DevSecret::from_artifact("shop/t", b"{\"fromFile\": \"token\"}", dir.path())
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("no `placeholder`"), "{err:#}");
     }
 
     #[tokio::test]
@@ -598,7 +543,7 @@ resources:
         let dir = project();
         let host = FakeHost::default();
         let router = DevRouter::default();
-        let id = workload_start(&host, &router, workload(""), dir.path())
+        let id = workload_start(&host, &router, workload(dir.path()))
             .await
             .unwrap();
 
@@ -627,7 +572,7 @@ resources:
         let host = FakeHost::default();
         let router = DevRouter::default();
 
-        workload_start(&host, &router, workload(""), dir.path())
+        workload_start(&host, &router, workload(dir.path()))
             .await
             .unwrap();
         let req = host.last_start();
@@ -636,48 +581,37 @@ resources:
         assert_eq!(worker_hosts.len(), 1);
         assert_ne!(worker_hosts[0], AllowedHost::Any);
 
-        let mut dev = workload("");
-        dev.workload.components.as_mut().unwrap()[1]
-            .local_resources
-            .allowed_hosts = Some(vec![]);
-        workload_start(&host, &router, dev, dir.path())
-            .await
-            .unwrap();
+        let mut dev = workload(dir.path());
+        dev.spec.components[1].local_resources.allowed_hosts = Some(vec![]);
+        workload_start(&host, &router, dev).await.unwrap();
         assert!(
             resources(&host.last_start(), "worker")
                 .allowed_hosts
                 .is_empty()
         );
 
-        let mut bad = workload("");
-        bad.workload.components.as_mut().unwrap()[1]
-            .local_resources
-            .allowed_hosts = Some(vec!["http://".into()]);
-        let err = workload_start(&host, &router, bad, dir.path())
-            .await
-            .unwrap_err();
+        let mut bad = workload(dir.path());
+        bad.spec.components[1].local_resources.allowed_hosts = Some(vec!["http://".into()]);
+        let err = workload_start(&host, &router, bad).await.unwrap_err();
         assert!(format!("{err:#}").contains("allowedHosts"), "{err:#}");
     }
 
     #[tokio::test]
-    async fn a_secret_reaches_its_reader_as_a_placeholder_and_binds_to_the_workload() {
+    async fn a_secret_binds_to_the_workload_under_its_rendered_placeholder() {
         let dir = project();
         let host = FakeHost::default();
         let router = DevRouter::default();
-        let id = workload_start(&host, &router, workload(""), dir.path())
+        let id = workload_start(&host, &router, workload(dir.path()))
             .await
             .unwrap();
 
         let req = host.last_start();
-        let placeholder = &resources(&req, "api").environment["API_TOKEN"];
-        assert!(
-            !placeholder.contains(TOKEN),
-            "the value never reaches a component"
-        );
+        let sent = &resources(&req, "api").environment["API_TOKEN"];
+        assert!(!sent.contains(TOKEN), "the value never reaches a component");
 
         let bound = router.egress_secrets(&id, None).unwrap();
         assert_eq!(bound.len(), 1);
-        assert_eq!(bound[0].placeholder(), placeholder);
+        assert_eq!(bound[0].placeholder(), sent);
         assert!(
             router
                 .egress_secrets("some-other-id", None)
@@ -693,29 +627,15 @@ resources:
     }
 
     #[tokio::test]
-    async fn resources_meshx_dev_cannot_provision_are_refused_before_the_host_is_asked() {
+    async fn a_secret_that_cant_be_read_stops_the_start_before_the_host_is_asked() {
         let dir = project();
         let host = FakeHost::default();
-        let router = DevRouter::default();
-        for (extra, expected) in [
-            (
-                "    hostInterfaces: [!ref orders]",
-                "can't bind `ref: orders`",
-            ),
-            (
-                "    service: {image: file://c.wasm, localResources: {environment: {DB: \"${resources.orders.url}\"}}}",
-                "`orders` is a `records`",
-            ),
-            (
-                "    service: {image: file://c.wasm, localResources: {environment: {T: \"${resources.api-token.value}\"}}}",
-                "not `value`",
-            ),
-        ] {
-            let err = workload_start(&host, &router, workload(extra), dir.path())
-                .await
-                .unwrap_err();
-            assert!(format!("{err:#}").contains(expected), "{extra}: {err:#}");
-        }
+        let mut dev = workload(dir.path());
+        dev.secrets[0].params.from_file = Some("missing".into());
+        let err = workload_start(&host, &DevRouter::default(), dev)
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("shop/api-token"), "{err:#}");
         assert!(host.started_names().is_empty());
     }
 
@@ -731,7 +651,7 @@ resources:
             }
             let router = DevRouter::default();
             assert!(
-                workload_start(&host, &router, workload(""), dir.path())
+                workload_start(&host, &router, workload(dir.path()))
                     .await
                     .is_err()
             );
@@ -744,21 +664,36 @@ resources:
     }
 
     #[tokio::test]
-    async fn files_are_relative_to_the_manifest_and_a_missing_one_is_named() {
+    async fn volumes_keep_their_paths_and_a_missing_image_is_named() {
         let dir = project();
         let host = FakeHost::default();
-        let mut dev = workload("    volumes: [{name: data, hostPath: {localPath: data}}]");
-        workload_start(&host, &DevRouter::default(), dev.clone(), dir.path())
+        let mut dev = workload(dir.path());
+        let data = dir.path().join("data").display().to_string();
+        dev.spec.volumes = vec![
+            VolumeSpec {
+                name: "data".into(),
+                host_path: Some(data.clone()),
+            },
+            VolumeSpec {
+                name: "scratch".into(),
+                host_path: None,
+            },
+        ];
+        workload_start(&host, &DevRouter::default(), dev.clone())
             .await
             .unwrap();
         let req = host.last_start();
         let types::VolumeType::HostPath(path) = &req.workload.volumes[0].volume_type else {
             panic!("{:?}", req.workload.volumes);
         };
-        assert_eq!(Path::new(&path.local_path), dir.path().join("data"));
+        assert_eq!(path.local_path, data);
+        assert!(matches!(
+            req.workload.volumes[1].volume_type,
+            types::VolumeType::EmptyDir(_)
+        ));
 
-        dev.workload.components.as_mut().unwrap()[0].image = ImageRef::File("gone.wasm".into());
-        let err = workload_start(&host, &DevRouter::default(), dev, dir.path())
+        dev.spec.components[0].image = format!("file://{}", dir.path().join("gone.wasm").display());
+        let err = workload_start(&host, &DevRouter::default(), dev)
             .await
             .unwrap_err();
         assert!(format!("{err:#}").contains("gone.wasm"), "{err:#}");
@@ -767,7 +702,7 @@ resources:
     #[test]
     fn dev_router_clones_share_bindings_and_an_empty_bind_clears() {
         let dir = project();
-        let secret = dev_secrets::SecretParams {
+        let secret = SecretParams {
             from_file: Some("token".into()),
             destinations: vec!["https://api.example.com".into()],
             ..Default::default()

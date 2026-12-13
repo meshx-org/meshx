@@ -1,6 +1,8 @@
+use crate::dev_files::Files;
 use crate::dev_host::{self, HostOptions, RunningHost, TlsPaths};
+use crate::dev_render::{Applied, LocalInputs, Session, load_seed, state_path};
 use crate::dev_router::DevRouter;
-use crate::dev_utils::{DevWorkload, WorkloadKey, dev_workloads, workload_start};
+use crate::dev_utils::{DevWorkload, WorkloadKey, workload_start};
 use crate::{
     cli::{
         CliCommand, CliContext, CommandOutput,
@@ -23,14 +25,8 @@ use wash_runtime::{host::HostApi, types::WorkloadStopRequest};
 /// directory. `meshx config cleanup --dev-data` removes it.
 pub(crate) const DEV_BLOBSTORE_DIR: &str = "dev_blobstore";
 
-/// Read the manifest by path each time, so a save that replaces the file
-/// (write-then-rename, as many editors do) is picked up.
-async fn load_workloads(path: &Path) -> anyhow::Result<Vec<DevWorkload>> {
-    Ok(dev_workloads(&crate::manifest::load(path).await?))
-}
-
-/// A workload `meshx dev` started: what the manifest asked for and the id
-/// the host gave it.
+/// A workload `meshx dev` started: what the render asked for and the id the
+/// host gave it.
 pub(crate) struct RunningWorkload {
     spec: DevWorkload,
     workload_id: String,
@@ -38,14 +34,20 @@ pub(crate) struct RunningWorkload {
 
 #[derive(Debug, Clone, Args)]
 pub struct DevCommand {
-    /// The `meshx.co/v2` manifest to run
+    /// The `meshx.co/v2` manifests to run together. Resources they declare
+    /// with the same `id` are one resource.
     #[clap(name = "manifest-file", default_value = "./meshx.yaml")]
-    pub manifest_path: PathBuf,
+    pub manifest_paths: Vec<PathBuf>,
 
     /// The address on which the HTTP server will listen. Overrides `dev.address`
     /// in config; defaults to 0.0.0.0:8080.
     #[clap(long = "address")]
     pub address: Option<String>,
+
+    /// The address on which apps' components, files and catalog entries are
+    /// served. Defaults to the HTTP address's next port.
+    #[clap(long = "files-address")]
+    pub files_address: Option<String>,
 
     // TODO: filesystem root?
     /// The root directory for the blobstore to use for `wasi:blobstore/blobstore`. Defaults to a subfolder in the meshx data directory.
@@ -83,7 +85,7 @@ fn create_async_watcher() -> notify::Result<(
     Ok((watcher, rx))
 }
 
-/// Bring the running workloads in line with the manifest. A workload that
+/// Bring the running workloads in line with the render. A workload that
 /// fails to start is logged and skipped, so one bad entry does not end the
 /// session; it is retried on the next manifest change.
 pub(crate) async fn reconcile(
@@ -91,7 +93,6 @@ pub(crate) async fn reconcile(
     router: &DevRouter,
     running: &mut HashMap<WorkloadKey, RunningWorkload>,
     desired: Vec<DevWorkload>,
-    base_dir: &Path,
 ) {
     let mut desired_indexed = HashMap::new();
     for req in desired {
@@ -120,7 +121,7 @@ pub(crate) async fn reconcile(
         } else {
             info!(namespace = %key.0, name = %key.1, "starting new workload");
         }
-        match workload_start(host, router, desired_req.clone(), base_dir).await {
+        match workload_start(host, router, desired_req.clone()).await {
             Ok(workload_id) => {
                 running.insert(
                     key,
@@ -194,19 +195,18 @@ impl CliCommand for DevCommand {
         let tls_key_path = self.tls_key.clone().or(dev_config.tls_key_path.clone());
         let tls_ca_path = self.tls_ca.clone().or(dev_config.tls_ca_path.clone());
 
-        let manifest_path = std::path::absolute(&self.manifest_path)
-            .with_context(|| format!("invalid manifest path '{}'", self.manifest_path.display()))?;
-        ensure!(
-            manifest_path.is_file(),
-            "manifest '{}' does not exist",
-            manifest_path.display()
-        );
-        let manifest_dir = manifest_path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-
-        info!(manifest = ?manifest_path, "watching file for updates");
+        let mut manifest_paths = Vec::new();
+        for path in &self.manifest_paths {
+            let absolute = std::path::absolute(path)
+                .with_context(|| format!("invalid manifest path '{}'", path.display()))?;
+            ensure!(
+                absolute.is_file(),
+                "manifest '{}' does not exist",
+                absolute.display()
+            );
+            manifest_paths.push(absolute);
+        }
+        info!(manifests = ?manifest_paths, "watching for updates");
 
         let mut running = HashMap::new();
 
@@ -227,6 +227,9 @@ impl CliCommand for DevCommand {
             warn!("{warning}");
         }
 
+        let http_socket: std::net::SocketAddr = http_addr
+            .parse()
+            .with_context(|| format!("invalid dev address '{http_addr}'"))?;
         let tls = match (tls_cert_path, tls_key_path) {
             (Some(cert), Some(key)) => Some(TlsPaths {
                 cert,
@@ -240,33 +243,51 @@ impl CliCommand for DevCommand {
             router,
             scheme: protocol,
         } = dev_host::start(HostOptions {
-            http_addr: http_addr
-                .parse()
-                .with_context(|| format!("invalid dev address '{http_addr}'"))?,
+            http_addr: http_socket,
             tls,
             keyvalue_path: dev_config
                 .wasi_keyvalue_path
                 .as_ref()
                 .map(|p| project_dir.join(p)),
-            blobstore_root,
+            blobstore_root: blobstore_root.clone(),
             wasi_otel: dev_config.wasi_otel,
             meters: ctx.meters(),
         })
         .await?;
 
-        match load_workloads(&manifest_path).await {
-            Ok(workloads) => {
-                debug!("loaded manifest {:?}", workloads);
-                reconcile(&host, &router, &mut running, workloads, &manifest_dir).await;
-            }
-            Err(e) => error!("failed to load manifest: {e:#}"),
+        let files_socket = match &self.files_address {
+            Some(address) => address
+                .parse()
+                .with_context(|| format!("invalid files address '{address}'"))?,
+            None => LocalInputs::default_files_address(http_socket),
+        };
+        let files = Files::default();
+        let files_socket = files.listen(files_socket).await?;
+        let state_path = state_path(&ctx.data_dir(), project_dir);
+        let inputs = LocalInputs {
+            http: http_socket,
+            tls: protocol == "https",
+            files: files_socket,
+            blobstore_root,
+            seed: load_seed(&state_path),
+        };
+        let mut session = Session::new(manifest_paths.clone(), &inputs, state_path).await?;
+        match session.render().await {
+            Ok(applied) => apply(&host, &router, &files, &mut running, applied).await,
+            Err(e) => error!("failed to render the manifests: {e:#}"),
         }
 
         let (mut watcher, mut watcher_rx) = create_async_watcher()?;
 
-        // Watch the manifest's directory, not the file: a save that replaces
+        // Watch each manifest's directory, not the file: a save that replaces
         // the file would otherwise end the watch.
-        watcher.watch(&manifest_dir, RecursiveMode::NonRecursive)?;
+        let mut watched = std::collections::BTreeSet::new();
+        for path in session.manifests() {
+            let dir = path.parent().unwrap_or(Path::new("/")).to_path_buf();
+            if watched.insert(dir.clone()) {
+                watcher.watch(&dir, RecursiveMode::NonRecursive)?;
+            }
+        }
 
         // Workloads are running, so from here a signal stops the session
         // cleanly instead of ending the process; a second one exits at once.
@@ -275,7 +296,8 @@ impl CliCommand for DevCommand {
 
         info!("development session started successfully");
         info!(address = %format!("{protocol}://{http_addr}"), "listening for HTTP requests");
-        info!("watching the manifest for changes (Ctrl+C or SIGTERM to stop)...");
+        info!(address = %format!("http://{files_socket}"), "serving app components and files");
+        info!("watching the manifests for changes (Ctrl+C or SIGTERM to stop)...");
 
         loop {
             select! {
@@ -286,7 +308,10 @@ impl CliCommand for DevCommand {
                 Some(res) = watcher_rx.recv() => {
                     match res {
                         Ok(event) => {
-                            let touches_manifest = event.paths.iter().any(|p| p == &manifest_path);
+                            let touches_manifest = event
+                                .paths
+                                .iter()
+                                .any(|p| session.manifests().contains(p));
                             if !touches_manifest || event.kind.is_access() {
                                 continue;
                             }
@@ -294,16 +319,13 @@ impl CliCommand for DevCommand {
                             // and coalesce the burst into one reload.
                             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                             while watcher_rx.try_recv().is_ok() {}
-                            if !manifest_path.is_file() {
+                            if !session.manifests().iter().all(|p| p.is_file()) {
                                 continue;
                             }
                             info!("manifest changed, reloading");
-                            match load_workloads(&manifest_path).await {
-                                Ok(workloads) => {
-                                    debug!("loaded manifest {:?}", workloads);
-                                    reconcile(&host, &router, &mut running, workloads, &manifest_dir).await;
-                                }
-                                Err(e) => error!("failed to reload manifest: {e:#}"),
+                            match session.render().await {
+                                Ok(applied) => apply(&host, &router, &files, &mut running, applied).await,
+                                Err(e) => error!("failed to render the manifests: {e:#}"),
                             }
                         }
                         Err(e) => error!("watch error: {:?}", e),
@@ -319,6 +341,19 @@ impl CliCommand for DevCommand {
             None,
         ))
     }
+}
+
+/// Run and serve what a render asked for.
+async fn apply(
+    host: &impl HostApi,
+    router: &DevRouter,
+    files: &Files,
+    running: &mut HashMap<WorkloadKey, RunningWorkload>,
+    applied: Applied,
+) {
+    debug!("rendered {:?}", applied);
+    files.set(applied.served);
+    reconcile(host, router, running, applied.workloads).await;
 }
 
 /// Stop every workload this session started and drop their secrets.
@@ -345,14 +380,27 @@ mod tests {
         dir
     }
 
-    /// Workload `name` of manifest `default`, its one component started with
-    /// `V=<env>`. Images are relative to the directory `reconcile` is given.
-    fn workload(_dir: &Path, name: &str, env: &str) -> DevWorkload {
-        let manifest = crate::manifest::parse(&format!(
-            "apiVersion: meshx.co/v2\nmetadata: {{name: default}}\nworkloads:\n  {name}:\n    components:\n      - {{name: c, image: file://c.wasm, localResources: {{environment: {{V: '{env}'}}}}}}\n"
-        ))
-        .unwrap();
-        dev_workloads(&manifest).remove(0)
+    /// Workload `name` of application `default`, its one component started
+    /// with `V=<env>`.
+    fn workload(dir: &Path, name: &str, env: &str) -> DevWorkload {
+        use crate::render::spec::{ComponentSpec, LocalResourcesSpec, WorkloadSpec};
+        DevWorkload {
+            spec: WorkloadSpec {
+                namespace: "default".into(),
+                name: name.into(),
+                components: vec![ComponentSpec {
+                    name: "c".into(),
+                    image: format!("file://{}", dir.join("c.wasm").display()),
+                    local_resources: LocalResourcesSpec {
+                        environment: [("V".to_string(), env.to_string())].into(),
+                        ..LocalResourcesSpec::default()
+                    },
+                    ..ComponentSpec::default()
+                }],
+                ..WorkloadSpec::default()
+            },
+            secrets: vec![],
+        }
     }
 
     fn id_of(running: &HashMap<WorkloadKey, RunningWorkload>, name: &str) -> String {
@@ -374,7 +422,6 @@ mod tests {
             &router,
             &mut running,
             vec![workload(d, "alpha", "1"), workload(d, "beta", "1")],
-            d,
         )
         .await;
         let mut started = host.started_names();
@@ -388,7 +435,6 @@ mod tests {
             &router,
             &mut running,
             vec![workload(d, "alpha", "1"), workload(d, "beta", "1")],
-            d,
         )
         .await;
         assert_eq!(host.started_names().len(), 2);
@@ -400,7 +446,6 @@ mod tests {
             &router,
             &mut running,
             vec![workload(d, "alpha", "2"), workload(d, "beta", "1")],
-            d,
         )
         .await;
         assert_eq!(host.stopped(), std::slice::from_ref(&a1));
@@ -414,7 +459,6 @@ mod tests {
             &router,
             &mut running,
             vec![workload(d, "alpha", "2")],
-            d,
         )
         .await;
         assert_eq!(host.stopped(), [a1, b1]);
@@ -422,7 +466,7 @@ mod tests {
         assert_eq!(id_of(&running, "alpha"), a2);
 
         // An empty manifest stops everything
-        reconcile(&host, &router, &mut running, vec![], d).await;
+        reconcile(&host, &router, &mut running, vec![]).await;
         assert!(running.is_empty());
         assert_eq!(host.stopped().last(), Some(&a2));
     }
@@ -447,14 +491,14 @@ mod tests {
             ]
         };
 
-        reconcile(&host, &router, &mut running, desired(), d).await;
+        reconcile(&host, &router, &mut running, desired()).await;
         assert_eq!(running.len(), 1);
         assert!(running.contains_key(&("default".to_string(), "good".to_string())));
 
         // Not recorded as running, so the next reconcile tries them again
         host.fail_with_err.lock().unwrap().clear();
         host.fail_with_state.lock().unwrap().clear();
-        reconcile(&host, &router, &mut running, desired(), d).await;
+        reconcile(&host, &router, &mut running, desired()).await;
         assert_eq!(running.len(), 3);
         let good_starts = host.started_names().iter().filter(|n| *n == "good").count();
         assert_eq!(
@@ -477,7 +521,6 @@ mod tests {
             &router,
             &mut running,
             vec![workload(d, "alpha", "1")],
-            d,
         )
         .await;
         let old = id_of(&running, "alpha");
@@ -487,7 +530,6 @@ mod tests {
             &router,
             &mut running,
             vec![workload(d, "alpha", "2")],
-            d,
         )
         .await;
         assert_eq!(host.stopped(), [old]);
@@ -499,28 +541,9 @@ mod tests {
             &router,
             &mut running,
             vec![workload(d, "alpha", "2")],
-            d,
         )
         .await;
         assert_eq!(running.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn manifest_errors_name_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("meshx.yaml");
-        let err = load_workloads(&path).await.unwrap_err();
-        assert!(format!("{err:#}").contains("meshx.yaml"), "{err:#}");
-
-        std::fs::write(&path, "apiVersion: v1\nworkloads: [{name: a}]\n").unwrap();
-        let err = format!("{:#}", load_workloads(&path).await.unwrap_err());
-        assert!(
-            err.contains("invalid manifest") && err.contains("meshx.yaml"),
-            "{err}"
-        );
-
-        std::fs::write(&path, "apiVersion: meshx.co/v2\nmetadata: {name: theme}\n").unwrap();
-        assert!(load_workloads(&path).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -535,7 +558,6 @@ mod tests {
             &router,
             &mut running,
             vec![workload(d, "alpha", "1"), workload(d, "beta", "1")],
-            d,
         )
         .await;
         let mut ids = vec![id_of(&running, "alpha"), id_of(&running, "beta")];

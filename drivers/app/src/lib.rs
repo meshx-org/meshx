@@ -16,6 +16,9 @@ impl Guest for App {
     fn describe() -> Capabilities {
         Capabilities {
             workload_types: vec!["app".into()],
+            // A shell mounts an app through its app-component export, so a
+            // workload that exports one is an app without saying so.
+            accepts_exports: vec!["*/app-component".into()],
             // What a UI may import is its shell's to decide, at install and
             // launch.
             provides: vec!["*".into()],
