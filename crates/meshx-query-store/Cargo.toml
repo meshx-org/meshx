@@ -1,0 +1,34 @@
+[package]
+description = "The meshx:query@0.2.0 host plugin for wash-runtime: components claim tables and query them on SQLite, Postgres or MySQL"
+edition.workspace = true
+license.workspace = true
+name = "meshx-query-store"
+publish = false
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow = {workspace = true, features = ["std"]}
+async-trait = {workspace = true}
+# One driver per engine; which one a source uses is the binding's `engine`,
+# never a guest's choice.
+deadpool-postgres = {workspace = true}
+mysql_async = {workspace = true}
+serde = {workspace = true, features = ["derive", "std"]}
+serde_json = {workspace = true, features = ["std"]}
+sqlx = {workspace = true}
+tokio = {workspace = true, features = ["full"]}
+tokio-postgres = {workspace = true}
+tracing = {workspace = true}
+# Platform row ids are made host-side, since MySQL has no `returning`.
+uuid = {workspace = true, features = ["v4"]}
+wash-runtime = {workspace = true}
+
+[dev-dependencies]
+http-body-util = {workspace = true}
+hyper = {workspace = true, features = ["server", "http1"]}
+hyper-util = {workspace = true, features = ["tokio"]}
+# Real Postgres and MySQL for the conformance suite. Every test skips when
+# Docker is unreachable, unless QUERY_STORE_REQUIRE_DOCKER=1.
+testcontainers = {workspace = true}

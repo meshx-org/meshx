@@ -1,0 +1,366 @@
+/// `meshx:query@0.2.0`: components claim tables and query them.
+///
+/// One source per `open(name)` (no labeled imports yet) and no `narrow`.
+/// Six words are all a guest meets here:
+/// source, holder, claim, version, state, capabilities.
+package meshx:query@0.2.0;
+
+/// The claim a component declares, and the description `describe` returns.
+interface schema {
+  enum kind   { text, integer, bigint, decimal, float, boolean, timestamp, date, uuid, json, bytes }
+  enum access { read, read-write }
+
+  /// One cell, one filter operand, one default. Every `kind` has a variant
+  /// here, so a value never has to be approximated by a wider one.
+  /// `integer` is the only integral variant on purpose: `integer` and
+  /// `bigint` columns both travel as `s64`, so a claim's `integer` never
+  /// narrows what the join may have widened.
+  variant value {
+    null,
+    text(string),
+    integer(s64),        // `integer` and `bigint` columns alike
+    float(f64),
+    boolean(bool),
+    timestamp(string),   // RFC3339
+    decimal(string),     // exact, as the engine renders it (`"12.50"`); never a float
+    date(string),        // ISO 8601 calendar date, `YYYY-MM-DD`
+    uuid(string),        // canonical hyphenated form, lowercase
+    json(string),        // one serialized JSON document
+    bytes(list<u8>),
+  }
+
+  record column {
+    name:       string,
+    kind:       kind,
+    references: option<string>,   // a declared reference to another claimed table
+    required:   bool,             // legal only together with `default`
+    default:    option<value>,    // MUST be the variant that matches `kind`; a `bytes` column takes no default
+    index:      bool,             // needed to filter/sort on this column
+    unique:     bool,
+  }
+
+  record table { name: string, access: access, columns: list<column> }
+
+  /// What one holder needs from one source. `version` present: the
+  /// holder's own number, stepped by the holder whenever the claim changes,
+  /// driving `migrate`. Absent: a dynamic claim (a UI field, an index), which
+  /// the ledger numbers itself on each registration.
+  record claim { holder: string, version: option<u32>, tables: list<table> }
+
+  /// Another holder requires something incompatible: the column, what this
+  /// holder asked for, what stands, and who holds it.
+  record conflict { table: string, column: string, ours: string, theirs: string, holder: string }
+
+  /// What the schema manager last decided about a claim.
+  variant state {
+    satisfied,
+    pending,                 // recorded; DDL not finished
+    conflict(conflict),
+    unsatisfiable(string),   // live data or an external object refuses the claim; nothing applied
+    broken(string),          // an external change invalidated a satisfied claim
+  }
+
+  // What `describe` returns for one handle. The backend itself is
+  // never named, and neither is a materialization: which engine sits behind a
+  // source, and whether a table is a view or an adapter, shows only as what is
+  // absent. A guest feature-detects through capabilities and MUST treat
+  // `unknown` as absent.
+  variant source-capability {
+    transactional-ddl,
+    concurrent-index,
+    precondition-mutation,
+    schema-mutable,      // the schema manager may create and alter objects here
+    cross-table-join,    // references and collections resolve in one query
+    transactional-write, // a mutate batch is one transaction
+    unknown(string),
+  }
+
+  /// Operators a filter leaf may use. Lives here rather than in `store`
+  /// because `column-capability` reports which of them a column accepts.
+  enum compare-op { eq, ne, lt, lte, gt, gte }
+
+  /// What a table supports, beyond what its claim asks for.
+  variant table-capability {
+    platform-owned,   // id / created_at / updated_at present; the platform created it
+    generated-id,     // inserts may omit the key
+    keyset-paging,    // unique, orderable primary key exists; `anchor` is honoured
+    deref,            // claimed references are resolvable against this table
+    exact-total,      // `total` returns a count rather than being refused
+    writable,         // mutations are accepted at all
+    aggregatable,     // whole-result aggregates are computed by the source
+    unknown(string),
+  }
+
+  /// What one column supports. `filterable` carries the operator list rather
+  /// than a bool: a source may accept `gte`/`lte` on a timestamp and only `eq`
+  /// on a status.
+  variant column-capability {
+    filterable(list<compare-op>),
+    sortable,
+    aggregatable,
+    unknown(string),
+  }
+
+  /// A column as it physically is: `nullable`, `unique` and `references` are
+  /// what the live column has, which may be wider than what this holder
+  /// claimed (another holder may have added the constraint).
+  record column-info {
+    name:         string,
+    kind:         kind,
+    nullable:     bool,
+    unique:       bool,
+    references:   option<string>,
+    capabilities: list<column-capability>,
+  }
+
+  record table-info {
+    name:         string,
+    primary-key:  list<string>,   // empty for a keyless relation
+    capabilities: list<table-capability>,
+    columns:      list<column-info>,
+  }
+
+  /// The whole of what one handle can see: the claim's state, the source's
+  /// capabilities, and every claimed table as it physically is. It does not
+  /// echo the claim back — the guest has it.
+  record description {
+    state:        state,
+    capabilities: list<source-capability>,
+    tables:       list<table-info>,
+  }
+}
+
+/// Exported by a component; the host calls it once per bound
+/// source at deploy and registers the answer through the same door a UI uses.
+interface requirements {
+  use schema.{claim as holder-claim};
+
+  /// What this component needs from `source`, at its current version.
+  claim:   async func(source: string) -> holder-claim;
+  /// Optional. Called once per version step after the claim is satisfied and
+  /// before the workload serves, under the ledger lock. Idempotent;
+  /// a long backfill does not belong here.
+  migrate: async func(source: string, from-version: u32, to-version: u32) -> result<_, string>;
+}
+
+/// The one door a claim enters the ledger through.
+///
+/// **PROPOSED.** Nothing implements this yet; the host reaches its own
+/// register and state only after pulling a component's `requirements` export.
+/// A holder id belongs to a namespace, and a caller may register, release or
+/// read only in its own.
+interface claims {
+  use schema.{claim, state as claim-state};
+  use store.{store-error};
+
+  /// Idempotent on (holder, hash): an unchanged claim takes the fast path and
+  /// applies nothing. Answers the ledger's state rather than a bare success,
+  /// because `pending` and `satisfied` are different answers to a caller that
+  /// has to render one.
+  register: async func(c: claim) -> result<claim-state, store-error>;
+
+  /// The columns it held **orphan**; whether and when they are collected is
+  /// the GC's decision under policy, so nothing here promises a drop.
+  release: async func(holder: string) -> result<_, store-error>;
+
+  /// What the ledger last recorded for a holder; `none` if it holds nothing.
+  state: async func(holder: string) -> option<claim-state>;
+}
+
+/// The claim is the capability. A `client` can name only what the
+/// holder claimed; anything else is `not-claimed`.
+interface store {
+  use schema.{value, description, compare-op};
+
+  record compare  { column: string, op: compare-op, value: value }
+
+  /// The filter is a boolean tree flattened into an arena:
+  /// `nodes` is the flat list, every child is an index into it, `root` selects the
+  /// top. `all` = AND, `any` = OR, `not` negates one node. An empty `all` is true,
+  /// an empty `any` is false. Limits: ≤ 128 nodes, depth ≤ 8. Builder SDKs hide
+  /// the indices; nobody writes them by hand.
+  type node-ref = u32;
+  /// `column IN (values)` / `NOT IN`; an empty set is false (true when negated).
+  record set-test  { column: string, values: list<value>, negate: bool }
+  /// `column IS NULL`; `negate` gives `IS NOT NULL` — the relational `exists`.
+  /// `or-empty` also treats `''` as null (Fibery `q/null-or-empty?`).
+  record null-test { column: string, negate: bool, or-empty: bool }
+  /// (No text operators — `contains` / `starts-with` are scans by nature and belong
+  /// to `meshx:search`, not the store.)
+  /// In every leaf, `column` may be `<ref>.<column>` to test a column of a
+  /// referenced row (Fibery "filter on a related entity"); the reference is
+  /// joined in automatically. Leaves are gated by the claim on their own table.
+  variant filter-node {
+    compare(compare),
+    set-test(set-test),
+    null-test(null-test),
+    all(list<node-ref>),
+    any(list<node-ref>),
+    not(node-ref),
+  }
+
+  /// `column` may name a referenced row's column as `<ref>.<column>`
+  /// (Fibery `q/order-by` over a related field); it must be claimed and indexed
+  /// on that table.
+  record sort     { column: string, descending: bool }
+  enum aggregate-fn { count, sum, avg, min, max }
+  /// `name` is the result key; `column` is a claimed numeric column, or ignored for `count`.
+  record aggregate { name: string, function: aggregate-fn, column: string }   // `func` is a WIT keyword
+
+  /// A reverse join (a collection select): the rows of `table` whose `via`
+  /// column references each parent row.
+  /// Both tables MUST be in the claim; `via` MUST be claimed with `references` = the
+  /// parent table. Child rows come back in `query-result.children` (≤ `limit` per
+  /// parent, limit ≤ 100); `aggregates` are computed over ALL matching children of
+  /// each parent and appear in the parent row as `<name>.<aggregate name>`.
+  record collection {
+    name:       string,
+    table:      string,
+    via:        string,
+    select:     list<string>,
+    nodes:      list<filter-node>,
+    root:       option<node-ref>,
+    sort:       list<sort>,
+    limit:      u32,
+    aggregates: list<aggregate>,
+  }
+
+  record query {
+    table:  string,
+    nodes:  list<filter-node>,
+    root:   option<node-ref>,   // none = no filter
+    /// Projection (Fibery `q/select`): claimed columns to return; empty = all.
+    /// `<ref>.<column>` selects from a referenced row: the column must be claimed with `references`, the target
+    /// table must be in the same claim, and the cell comes back under that
+    /// dotted name, plus `<ref>.id`. There is no "every column of the
+    /// reference" form; a builder that knows the claim lists them. The row
+    /// identity `id` is always returned.
+    select: list<string>,
+    /// Sort keys in order; empty = by primary key. Ties are broken by the key.
+    sort:   list<sort>,
+    /// Rows per page, capped by the source; `0` asks for no rows at all, for a
+    /// `total` or `aggregates` without a page.
+    limit:  u32,
+    /// Keyset paging, JMAP-style: the page starts at the row with this id in
+    /// sort order (that row is the first of the page). There is no offset
+    /// paging: an offset is unstable under writes and costs the source
+    /// O(offset), so the previous page's last id is how a client moves.
+    /// Needs `keyset-paging` on the table.
+    anchor: option<string>,
+    /// Also count every matching row, ignoring limit/anchor.
+    total:  bool,
+    /// Whole-result aggregates over every matching row (ignoring the page).
+    aggregates:  list<aggregate>,
+    /// Reverse joins (≤ 4).
+    collections: list<collection>,
+  }
+
+  /// The child rows of one collection for one parent row, column-major like
+  /// the parent result.
+  record child-rows { collection: string, parent: string, columns: list<string>, rows: list<list<value>> }
+
+  /// Column-major: `columns` names every cell of every row, in order — `id`
+  /// first when the table has a row identity, then the selected claimed
+  /// columns, then `<ref>.<column>` for each selected reference column and
+  /// `<collection>.<name>` for each per-parent aggregate. A row's shape is a
+  /// property of the query, not of each row.
+  record query-result {
+    columns:    list<string>,
+    rows:       list<list<value>>,
+    /// Absolute position of `rows[0]` in the full sorted result.
+    position:   u32,
+    /// Present when `total` was requested.
+    total:      option<u64>,
+    /// Whole-result aggregates, by name.
+    aggregates: list<tuple<string, value>>,
+    children:   list<child-rows>,
+  }
+
+  /// A mutation's values: the claimed columns it sets, as (column, value).
+  /// Query results do not use this shape; they are column-major (above).
+  type row = list<tuple<string, value>>;
+
+  record insert { table: string, values: row }
+  record patch  { table: string, id: string, values: row }
+  record delete { table: string, id: string }
+  /// Insert, or patch the row that already carries `values[key-column]`
+  /// `key-column` MUST be claimed `unique` by this
+  /// handle — the claim guarantees the index the engine needs — and MUST be
+  /// present in `values`. A platform id is minted for a new row and kept for
+  /// an existing one; the returned id is whichever applies.
+  record upsert { table: string, key-column: string, values: row }
+  variant mutation { insert(insert), patch(patch), delete(delete), upsert(upsert) }
+
+  /// Every failure names its class, so a caller can tell what to do about it
+  /// without parsing a message: the first eight are the caller's to fix, the
+  /// last five are the source's, and of those only `forbidden` and `backend`
+  /// are not worth a retry.
+  variant store-error {
+    not-claimed(string),     // table or column outside this handle's claim
+    not-indexed(string),     // filter/sort on a column not claimed with `index`
+    read-only(string),       // mutate on a table claimed `read`
+    schema-pending,          // claim not yet satisfied
+    conflict(string),
+    unsatisfiable(string),
+    limit-exceeded(string),  // limit/filter/collection size beyond the published bound
+    not-found(string),       // anchor row, or patch/delete target, does not exist
+    forbidden(string),       // the source refused the credential or the statement; not retryable
+    timeout(string),         // the statement ran past the source's limit; retry with a cheaper query
+    throttled(string),       // the source is at its connection or rate limit; retry later
+    unavailable(string),     // the source cannot be reached; retry later
+    backend(string),         // anything else the source said, verbatim
+  }
+
+  resource client {
+    query:    async func(q: query) -> result<query-result, store-error>;
+    /// One transaction. Returns the id of every inserted or patched row.
+    mutate:   async func(batch: list<mutation>) -> result<list<string>, store-error>;
+    describe: async func() -> result<description, store-error>;
+  }
+
+  /// `source` is the hostInterfaces instance name (pre-2.7 fallback for a labeled import).
+  open: async func(source: string) -> result<client, store-error>;
+}
+
+/// Exported by an **adapter** component: the way an external
+/// system joins the store. The host calls `describe` once at deploy, as it
+/// calls `requirements.claim`, and `query` per guest query in virtual mode;
+/// in stored mode a syncer service in the adapter's workload calls `query`
+/// and `changes` directly and writes the rows with `upsert`. One adapter
+/// serves both, and cannot tell which.
+interface provider {
+  use schema.{table-info};
+  // `query` the type and `query` the function would share one name (a WIT
+  // trap), so the type is aliased here.
+  use store.{query as query-request, query-result, store-error};
+
+  /// One provided table: the same `table-info` a consumer's `describe`
+  /// returns — `primary-key` is the upstream's row identity (surfaced to
+  /// consumers as `external_id`, and as the row `id` in virtual mode), and
+  /// each column's `filterable` is the operator list the upstream accepts —
+  /// plus two hints only a syncer reads.
+  record provided {
+    table:            table-info,
+    /// A column the adapter accepts `gt` on and can sort ascending, so that
+    /// "everything changed since X" is an ordinary `query`. Absent means a
+    /// stored-mode pass re-syncs the table in full.
+    watermark:        option<string>,
+    /// Whether `changes` reports deletions for this table. Without it a row
+    /// deleted upstream stays in a stored table until a triggered key fails
+    /// to come back or the next full pass.
+    tracks-deletions: bool,
+  }
+
+  /// One page of keys deleted upstream; `next` continues the listing.
+  record deleted-keys { keys: list<string>, next: option<string> }
+
+  describe: async func() -> list<provided>;
+  /// One query, one upstream request. The query has already been checked
+  /// against the consumer's claim and against `describe`; the adapter MUST
+  /// refuse anything it did not promise rather than answer approximately.
+  query:    async func(q: query-request) -> result<query-result, store-error>;
+  /// Keys deleted since a watermark value, for a syncer. Meaningful only
+  /// for a table whose `tracks-deletions` is true; `since` absent means from
+  /// the beginning.
+  changes:  async func(table: string, since: option<string>, limit: u32) -> result<deleted-keys, store-error>;
+}

@@ -14,6 +14,7 @@ version.workspace = true
 [workspace]
 members = [
   "crates/meshx-client",
+  "crates/meshx-query-store",
 ]
 package.authors = ["The MeshX Team"]
 package.edition = "2024"
@@ -166,6 +167,12 @@ tokio-util = {version = "0.7", default-features = false, features = ["codec"]}
 libc = {version = "0.2", default-features = false}
 url = {version = "2.5", default-features = false}
 uuid = {version = "1.19", default-features = false}
+# meshx-query-store's engines, as the plugin has always built them.
+deadpool-postgres = "0.14"
+mysql_async = {version = "0.37", default-features = false, features = ["minimal"]}
+sqlx = {version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite-bundled"]}
+tokio-postgres = {version = "0.7", features = ["with-serde_json-1"]}
+testcontainers = "0.27.3"
 # Default features off: they compile every built-in plugin (Postgres, NATS,
 # Redis, WebGPU, ...). meshx lists the ones it uses in its own dependencies.
 wash-runtime = {git = "https://github.com/wasmCloud/wasmCloud.git", tag = "v2.13.1", default-features = false}
