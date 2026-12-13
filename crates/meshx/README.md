@@ -97,16 +97,85 @@ Note: This quickstart requires the [Rust toolchain](https://www.rust-lang.org/to
 | `meshx completion` | Generate shell completions                                  |
 | `meshx config`     | View and manage meshx configuration                         |
 | `meshx deploy`     | Deploy a manifest to MeshX Cloud                            |
-| `meshx dev`        | Start a development server for a Wasm component             |
+| `meshx dev`        | Run manifests locally, reloading them when they change      |
 | `meshx doctor`     | Check the health of your meshx installation and environment |
 | `meshx host`       | Run a host that takes workloads from a controller           |
 | `meshx inspect`    | Show a component's WIT imports and exports                  |
 | `meshx new`        | Create a new project from a template or git repository      |
 | `meshx oci`        | Push or pull Wasm components to or from an OCI registry     |
+| `meshx render`     | Show what drivers render from manifests for a target        |
 | `meshx update`     | Update MeshX to the latest version                          |
 | `meshx wit`        | Manage WIT dependencies                                     |
 
 _Run `meshx --help` or `meshx <command> --help` for detailed usage information._
+
+## The manifest
+
+`meshx dev`, `meshx render` and `meshx deploy` read a `meshx.co/v2` manifest, `meshx.yaml` by
+default. Workloads are wash-runtime workloads. Resources are
+[Score](https://docs.score.dev/)-style, and a workload reads a resource's
+outputs as `${resources.<name>.<output>}`:
+
+```yaml
+apiVersion: meshx.co/v2
+metadata:
+  name: github-sync
+workloads:
+  sync:
+    components:
+      - name: sync
+        image: file://./target/wasm32-wasip2/release/sync.wasm
+        localResources:
+          environment:
+            GITHUB_TOKEN: ${resources.github-token.placeholder}
+resources:
+  github-token:
+    type: egress-secret
+    params:
+      fromEnv: GITHUB_TOKEN
+      destinations: [https://api.github.com]
+```
+
+[`schemas/manifest-v2.schema.json`](../../schemas/manifest-v2.schema.json)
+describes the format; point your editor's YAML support at it to check a
+manifest as you write it. `file://` paths are relative to the manifest.
+
+A workload binds a resource's interfaces with `!ref <resource>` in
+`hostInterfaces`, or `{ref: <resource>, name: <label>}` for a labeled import.
+
+### Drivers
+
+Drivers turn a manifest into what a target runs. A driver is a component that
+implements `meshx:driver@0.1.0`
+([`package.wit`](../../wit/driver/package.wit)); meshx runs it sandboxed,
+with no network or files. One driver can serve many types, each described
+with its own params, outputs and interfaces. For the `local` target, the one
+`meshx dev` runs, meshx has one built in that serves these types:
+
+| Type            | Kind     | Locally                                                         |
+| --------------- | -------- | --------------------------------------------------------------- |
+| `service`       | workload | runs on the dev host                                            |
+| `app`           | workload | served for a shell, and installed in the app catalog            |
+| `http-server`   | resource | `wasi:http` ingress at `<app>.localhost`; outputs `url`, `host` |
+| `http-client`   | resource | outgoing `wasi:http`; outputs the `url` it is given             |
+| `records`       | resource | `meshx:query`, a SQLite database per resource                   |
+| `blobstore`     | resource | `wasi:blobstore`, a directory per resource                      |
+| `messaging`     | resource | `wasmcloud:messaging`, in memory                                |
+| `intents`       | resource | installs the routes of the apps that bind it in the app catalog |
+| `egress-secret` | resource | a placeholder; the host sends the value only to `destinations`  |
+
+A workload without `type` gets the one type that accepts what its components
+export. `schedule` has no local driver yet. A driver given with `--driver`
+replaces the built-in one for the types it serves, and only those.
+
+`meshx dev` runs an app catalog, the same app registry component a platform
+runs, at `http://registry.localhost:<port>` on its address; point a shell's
+registry URL there. It holds the apps of the session's manifests, their
+handlers, intent filters and files, and is rebuilt each session. `records`
+data stays between sessions; `meshx config cleanup --dev-data` removes it.
+
+`meshx render` shows what the drivers make of your manifests without running
+anything; `--out-dir` writes it out, and `--driver` tries a driver of your own.
 
 ### Shell Completion
 

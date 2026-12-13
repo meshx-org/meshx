@@ -1,0 +1,6 @@
+# expect: is not an image reference
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  api:
+    components: [ { name: api, image: "file://my api.wasm" } ]

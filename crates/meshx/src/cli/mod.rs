@@ -9,6 +9,7 @@ pub mod host;
 pub mod inspect;
 pub mod new;
 pub mod oci;
+pub mod render;
 pub mod signal;
 pub mod update;
 pub mod wit;

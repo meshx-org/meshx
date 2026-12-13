@@ -8,7 +8,9 @@ inputs:
   rust-targets:
     description: "Comma separated list of additional targets"
     required: false
-    default: "wasm32-wasip2"
+    # build.rs builds the built-in drivers (wasm32-unknown-unknown) and
+    # components (wasm32-wasip2).
+    default: "wasm32-wasip2,wasm32-unknown-unknown"
   rust-components:
     description: "Comma separated list of additional components"
     required: false

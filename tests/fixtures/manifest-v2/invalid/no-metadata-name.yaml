@@ -1,0 +1,3 @@
+# expect: missing field `name`
+apiVersion: meshx.co/v2
+metadata: { label: Shop }

@@ -1,0 +1,5 @@
+# expect: `components` is empty
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  api: { components: [] }

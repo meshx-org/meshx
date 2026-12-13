@@ -67,7 +67,7 @@ interface types {
     name: string,
     /// The workload type: the manifest's `type` or, if the manifest omits it,
     /// the type that the platform inferred from the components' exports. See
-    /// `capabilities.accepts-exports`.
+    /// `type-capabilities.accepts-exports`.
     %type: string,
     /// The workload class. This is `default` if the manifest does not set
     /// one.
@@ -102,8 +102,8 @@ interface types {
     ///
     /// This carries what the WIT interface leaves to the binding, such as
     /// messaging subjects, intent filters or schedules. It is `{}` if the
-    /// manifest gives none. Its shape is defined by
-    /// `capabilities.binding-config-schema`.
+    /// manifest gives none. Its shape is defined by the resource type's
+    /// `type-capabilities.binding-config-schema`.
     config: json,
   }
 
@@ -177,7 +177,7 @@ interface types {
     /// other field.
     ///
     /// The platform reads only `name`. A driver reads the fields it declares
-    /// in `capabilities.metadata-schema`.
+    /// in `type-capabilities.metadata-schema`.
     metadata: json,
     /// The workload in the form that wash-runtime accepts, with placeholders
     /// resolved and `hostInterfaces` complete.
@@ -199,6 +199,27 @@ interface types {
     /// developer's machine. A driver does not read the files; it refers to
     /// them in its result, for example in a `served-files` artifact.
     files: option<string>,
+    /// The resources that the workload binds, with their outputs, so that a
+    /// driver can describe what the workload reaches, such as the origins of
+    /// its `http-client` resources.
+    bound-resources: list<bound-resource>,
+  }
+
+  /// A resource that a workload binds, as its workload driver sees it.
+  record bound-resource {
+    /// The name under which the manifest declares the resource.
+    name: string,
+    /// The resource's type, such as `http-client`.
+    %type: string,
+    /// The import or export label that the resource is bound to.
+    label: string,
+    /// Whether the workload imports or exports the bound interface.
+    direction: direction,
+    /// The `config` of the manifest's binding, with placeholders resolved,
+    /// as in `consumer.config`.
+    config: json,
+    /// The resource's outputs.
+    outputs: list<output>,
   }
 
   /// Something that a driver shares between the subjects it provisions in
@@ -381,6 +402,26 @@ interface types {
   ///   `{"source": <path in the package's files>, "at": <URL path>}`. The
   ///   target serves the files at `source`, from the files that
   ///   `workload-request.files` locates, under the URL path `at`.
+  /// - `served-image`: `content` is JSON of the form
+  ///   `{"image": <component image>, "at": <URL path>}`. The target serves
+  ///   the component's bytes, which `component-info.image` locates, at `at`.
+  /// - `served-content`: `content` itself is served at the URL path `name`,
+  ///   with `media-type` as its content type.
+  /// - `catalog-entry`: `content` is JSON of the form
+  ///   `{"app": {...}, "handler": {...}, "imports": [...], "endpoints": [...]}`:
+  ///   one handler of an app, for the target to install in its app catalog.
+  ///   It is the body of the app registry's
+  ///   `PUT /v1/install/apps/{app}/handlers/{workload}`.
+  /// - `intent-routes`: `content` is JSON of the form
+  ///   `{"app": <application>, "workload": <workload>, "export": <label>,
+  ///   "filters": [...]}`: the intents that one export of a workload
+  ///   handles, for the target to install in its app catalog.
+  /// - `wash-workload`: `content` is a workload as JSON, in the form of
+  ///   `workload-request.spec`, for the target to run on a wasmCloud host.
+  /// - `egress-secret`: `content` is the resource's params as JSON, with
+  ///   `placeholder` added. Workloads of the applications that declare the
+  ///   resource send the placeholder; the target puts the secret in its
+  ///   place on requests to the params' destinations, and nowhere else.
   record artifact {
     /// The artifact's kind. A target MUST refuse a kind that it does not
     /// recognize rather than skip it.
@@ -568,48 +609,63 @@ interface types {
     accepts-effects: bool,
   }
 
-  /// What a driver supports, read without provisioning anything.
-  ///
-  /// The platform uses it to list drivers and to select one for each
-  /// subject. It also uses it to check a manifest's params, metadata, binding
-  /// config, imports and `${resources.<name>.<output>}` references before
-  /// rendering.
-  record capabilities {
-    /// The resource types that the driver provisions.
-    resource-types: list<string>,
-    /// The workload types that the driver provisions.
-    workload-types: list<string>,
-    /// The targets that the driver supports.
-    targets: list<string>,
-    /// For a workload driver, the exports (`namespace:package/interface`)
-    /// that mark a component as this driver's, so that a manifest can omit
-    /// the workload's `type`.
+  /// Whether a type is a resource type or a workload type.
+  enum subject-kind {
+    %resource,
+    workload,
+  }
+
+  /// One type that a driver provisions, and what it supports for that type.
+  record type-capabilities {
+    /// The type's name, such as `records` or `service`.
+    name: string,
+    /// Whether manifests declare the type under `resources` or `workloads`.
+    kind: subject-kind,
+    /// For a workload type, the exports (`namespace:package/interface`) that
+    /// mark a component as this type's, so that a manifest can omit the
+    /// workload's `type`.
     ///
-    /// The platform infers a type only when exactly one driver matches.
+    /// The platform infers a type only when exactly one type matches.
     accepts-exports: list<string>,
-    /// For a resource driver, the interfaces that it binds
-    /// (`namespace:package/interface@version`), so that an import its backend
-    /// cannot serve is refused at render time.
+    /// The interfaces (`namespace:package/interface@version`) that the type
+    /// binds: for a resource type, what its backend serves, so that an import
+    /// it cannot serve is refused at render time; for a workload type, what
+    /// the host serves to every workload of the type.
     provides: list<string>,
     /// The JSON Schema of a resource's `params`.
     params-schema: json,
-    /// The JSON Schema of the driver's inputs.
-    inputs-schema: json,
-    /// The JSON Schema of the `metadata` fields that the driver reads, such
-    /// as an app's `label`, `icon` and `accent`, if it reads any.
+    /// The JSON Schema of the `metadata` fields that the type reads, such as
+    /// an app's `label`, `icon` and `accent`, if it reads any.
     ///
-    /// The platform warns about fields that no driver declares, and refuses
-    /// a field that two drivers in one render declare with different schemas.
+    /// The platform warns about fields that no type declares, and refuses a
+    /// field that two types in one render declare with different schemas.
     metadata-schema: option<json>,
-    /// The JSON Schema of a consumer's binding `config`, if the driver
-    /// accepts one.
+    /// The JSON Schema of a consumer's binding `config`, if the type accepts
+    /// one.
     binding-config-schema: option<json>,
     /// The names of the outputs that `provision` always returns.
     outputs: list<string>,
-    /// The transaction support of the driver's backend. This is `none` for a
-    /// workload driver, and for a resource driver whose resources cannot take
+    /// The transaction support of the type's backend. This is `none` for a
+    /// workload type, and for a resource type whose resources cannot take
     /// part in transactions.
     transactions: option<transaction-support>,
+  }
+
+  /// What a driver supports, read without provisioning anything.
+  ///
+  /// One driver can provision many types: a target's drivers can be one
+  /// component. The platform uses this to list drivers and to select one for
+  /// each subject, by type and target. It also uses it to check a manifest's
+  /// params, metadata, binding config, imports and
+  /// `${resources.<name>.<output>}` references before rendering.
+  record capabilities {
+    /// The types that the driver provisions. A name appears at most once per
+    /// kind.
+    types: list<type-capabilities>,
+    /// The targets that the driver supports, for every one of its types.
+    targets: list<string>,
+    /// The JSON Schema of the driver's inputs.
+    inputs-schema: json,
   }
 }
 

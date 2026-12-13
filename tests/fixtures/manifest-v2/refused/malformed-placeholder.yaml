@@ -1,0 +1,11 @@
+# expect: needs a resource and an output
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  api:
+    components:
+      - name: api
+        image: file://api.wasm
+        localResources: { config: { url: "${resources.api}" } }
+resources:
+  api: { type: http-server }

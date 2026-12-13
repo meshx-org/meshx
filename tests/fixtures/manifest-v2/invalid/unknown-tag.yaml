@@ -1,0 +1,7 @@
+# expect: the only tag a manifest uses
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  api:
+    components: [ { name: api, image: file://api.wasm } ]
+    hostInterfaces: [ !secret token ]

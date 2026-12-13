@@ -1,0 +1,7 @@
+# expect: exactly one of `hostPath` and `emptyDir`
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  api:
+    components: [ { name: api, image: file://api.wasm } ]
+    volumes: [ { name: v, emptyDir: {}, hostPath: { localPath: /x } } ]

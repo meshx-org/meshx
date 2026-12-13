@@ -1,0 +1,6 @@
+# expect: two components are named `api`
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+workloads:
+  api:
+    components: [ { name: api, image: file://a.wasm }, { name: api, image: file://b.wasm } ]

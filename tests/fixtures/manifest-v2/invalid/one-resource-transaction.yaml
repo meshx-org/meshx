@@ -1,0 +1,7 @@
+# expect: not supported yet
+apiVersion: meshx.co/v2
+metadata: { name: shop }
+resources:
+  orders: { type: records }
+transactions:
+  solo: { resources: [orders] }

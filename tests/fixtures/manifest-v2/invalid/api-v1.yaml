@@ -1,0 +1,3 @@
+# expect: meshx reads `meshx.co/v2`
+apiVersion: meshx.co/v1
+metadata: { name: shop }

@@ -311,6 +311,18 @@ async fn cmd_cleanup(
             "dev blobstore",
             ctx.data_dir().join(crate::cli::dev::DEV_BLOBSTORE_DIR),
         ));
+        targets.push((
+            "dev state",
+            ctx.data_dir().join(crate::dev_render::DEV_STATE_DIR),
+        ));
+        targets.push((
+            "dev records",
+            ctx.data_dir().join(crate::dev_render::DEV_RECORDS_DIR),
+        ));
+        targets.push((
+            "dev catalog",
+            ctx.data_dir().join(crate::dev_catalog::DEV_CATALOG_DIR),
+        ));
     }
 
     let mut lines = Vec::new();

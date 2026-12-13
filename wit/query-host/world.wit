@@ -1,0 +1,16 @@
+package meshx:query-host@0.2.0;
+
+/// What the plugin binds: a component imports the store and exports its
+/// requirements, which the host reads before the component serves anything.
+world query {
+    import meshx:query/schema@0.2.0;
+    import meshx:query/store@0.2.0;
+    export meshx:query/requirements@0.2.0;
+}
+
+/// An adapter: a component that serves tables from somewhere else through
+/// its `provider` export, which consumers query like any source.
+world adapter {
+    import meshx:query/schema@0.2.0;
+    export meshx:query/provider@0.2.0;
+}

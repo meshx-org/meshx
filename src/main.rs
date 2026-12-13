@@ -114,6 +114,9 @@ enum MeshXCliCommand {
     /// Show the WIT (imports and exports) of a component, from a file or an OCI reference
     #[clap(name = "inspect")]
     Inspect(meshx::cli::inspect::InspectCommand),
+    /// Render manifests with their drivers and show or write what a target would apply
+    #[clap(name = "render")]
+    Render(meshx::cli::render::RenderCommand),
     /// Create a new project from a template or git repository
     #[clap(name = "new")]
     New(meshx::cli::new::NewCommand),
@@ -158,6 +161,7 @@ impl CliCommand for MeshXCliCommand {
             MeshXCliCommand::Config(cmd) => cmd.handle(ctx).await,
             MeshXCliCommand::Wit(cmd) => cmd.handle(ctx).await,
             MeshXCliCommand::Inspect(cmd) => cmd.handle(ctx).await,
+            MeshXCliCommand::Render(cmd) => cmd.handle(ctx).await,
             MeshXCliCommand::Oci(cmd) => cmd.handle(ctx).await,
         }
     }
@@ -176,6 +180,7 @@ impl CliCommand for MeshXCliCommand {
             MeshXCliCommand::Config(cmd) => cmd.enable_pre_hook(),
             MeshXCliCommand::Wit(cmd) => cmd.enable_pre_hook(),
             MeshXCliCommand::Inspect(cmd) => cmd.enable_pre_hook(),
+            MeshXCliCommand::Render(cmd) => cmd.enable_pre_hook(),
             MeshXCliCommand::Oci(cmd) => cmd.enable_pre_hook(),
         }
     }
@@ -194,6 +199,7 @@ impl CliCommand for MeshXCliCommand {
             MeshXCliCommand::Config(cmd) => cmd.enable_post_hook(),
             MeshXCliCommand::Wit(cmd) => cmd.enable_post_hook(),
             MeshXCliCommand::Inspect(cmd) => cmd.enable_post_hook(),
+            MeshXCliCommand::Render(cmd) => cmd.enable_post_hook(),
             MeshXCliCommand::Oci(cmd) => cmd.enable_post_hook(),
         }
     }
