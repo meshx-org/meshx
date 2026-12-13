@@ -1,5 +1,5 @@
 //! Builds the wasm meshx embeds and leaves it in `OUT_DIR`:
-//! - the drivers (`drivers/`), one component per target, built for
+//! - the built-in driver (`drivers/`), one component for every type, built for
 //!   wasm32-unknown-unknown and turned into components, for
 //!   `meshx::render::builtin`;
 //! - the components meshx runs itself (`components/`), for wasm32-wasip2,
@@ -7,7 +7,7 @@
 //!
 //! This needs both targets (`rustup target add wasm32-unknown-unknown
 //! wasm32-wasip2`). To embed wasm built elsewhere instead, set
-//! `MESHX_PREBUILT_DRIVERS` to a directory holding `<target>.wasm` drivers and
+//! `MESHX_PREBUILT_DRIVERS` to a directory holding `<driver>.wasm` drivers and
 //! `<component>.wasm` components. Where the toolchain building meshx can't
 //! target wasm (a distribution's Rust), set `MESHX_DRIVERS_TOOLCHAIN` to a
 //! rustup toolchain that can, and the wasm builds with it.
@@ -16,9 +16,9 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The driver crates, by directory under `drivers/`: one per target. The
-/// crate under `<dir>` is `meshx-<dir>-drivers`.
-const DRIVERS: &[&str] = &["local"];
+/// The built-in driver: its file name, and its crate under `drivers/`.
+const DRIVER: &str = "builtin";
+const DRIVER_CRATE: &str = "meshx_builtin_drivers";
 
 /// The components under `components/`, by package name.
 const COMPONENTS: &[&str] = &["app-registry"];
@@ -36,7 +36,7 @@ fn main() {
 
     if let Some(prebuilt) = env::var_os("MESHX_PREBUILT_DRIVERS") {
         let prebuilt = PathBuf::from(prebuilt);
-        for name in DRIVERS.iter().chain(COMPONENTS) {
+        for name in std::iter::once(&DRIVER).chain(COMPONENTS) {
             let from = prebuilt.join(format!("{name}.wasm"));
             std::fs::copy(&from, out.join(format!("{name}.wasm")))
                 .unwrap_or_else(|e| panic!("failed to copy {}: {e}", from.display()));
@@ -57,19 +57,17 @@ fn main() {
         .arg(root.join("drivers/Cargo.toml"))
         .env("CARGO_TARGET_DIR", &target_dir)
         .status()
-        .expect("failed to run cargo for the built-in drivers");
+        .expect("failed to run cargo for the built-in driver");
     assert!(
         status.success(),
-        "building the built-in drivers failed. They build for wasm32-unknown-unknown: \
+        "building the built-in driver failed. They build for wasm32-unknown-unknown: \
          run `rustup target add wasm32-unknown-unknown`, or set MESHX_PREBUILT_DRIVERS"
     );
 
-    for driver in DRIVERS {
-        let module = target_dir
-            .join("wasm32-unknown-unknown/release")
-            .join(format!("meshx_{}_drivers.wasm", driver.replace('-', "_")));
-        componentize(&module, &out.join(format!("{driver}.wasm")));
-    }
+    let module = target_dir
+        .join("wasm32-unknown-unknown/release")
+        .join(format!("{DRIVER_CRATE}.wasm"));
+    componentize(&module, &out.join(format!("{DRIVER}.wasm")));
 
     // wasm32-wasip2 links a component already. The crates are rlibs, so their
     // tests link natively; the cdylib is asked for here.

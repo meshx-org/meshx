@@ -149,10 +149,11 @@ Drivers turn a manifest into what a target runs. A driver is a component that
 implements `meshx:driver@0.1.0`
 ([`package.wit`](../../wit/driver/package.wit)); meshx runs it sandboxed,
 with no network or files. One driver can serve many types, each described
-with its own params, outputs and interfaces. For the `local` target, the one
-`meshx dev` runs, meshx has one built in that serves these types:
+with its own params, outputs and interfaces. meshx has one built in, which
+serves these types for the `local` target that `meshx dev` runs (and for
+`compose`, below):
 
-| Type            | Kind     | Locally                                                         |
+| Type            | Kind     | For `local`                                                     |
 | --------------- | -------- | --------------------------------------------------------------- |
 | `service`       | workload | runs on the dev host                                            |
 | `app`           | workload | served for a shell, and installed in the app catalog            |
@@ -160,12 +161,14 @@ with its own params, outputs and interfaces. For the `local` target, the one
 | `http-client`   | resource | outgoing `wasi:http`; outputs the `url` it is given             |
 | `records`       | resource | `meshx:query`, a SQLite database per resource                   |
 | `blobstore`     | resource | `wasi:blobstore`, a directory per resource                      |
-| `messaging`     | resource | `wasmcloud:messaging`, in memory                                |
+| `messaging`     | resource | `wasmcloud:messaging` in memory, within a workload              |
 | `intents`       | resource | installs the routes of the apps that bind it in the app catalog |
 | `egress-secret` | resource | a placeholder; the host sends the value only to `destinations`  |
 
 A workload without `type` gets the one type that accepts what its components
-export. `schedule` has no local driver yet. A driver given with `--driver`
+export. A workload binds at most one `messaging` resource: it can publish and
+request through it, and a handler subscribes to the `subjects` in the binding's
+`config`. `schedule` has no local driver yet. A driver given with `--driver`
 replaces the built-in one for the types it serves, and only those.
 
 `meshx dev` runs an app catalog, the same app registry component a platform
@@ -177,20 +180,59 @@ data stays between sessions; `meshx config cleanup --dev-data` removes it.
 `meshx render` shows what the drivers make of your manifests without running
 anything; `--out-dir` writes it out, and `--driver` tries a driver of your own.
 
+### Docker Compose
+
+`meshx dev` is the quick loop. To run the same manifests as a Docker Compose
+project instead, with real backing services, render them for `compose`:
+
+```sh
+meshx render --target compose --out-dir deploy/ meshx.yaml other/meshx.yaml
+cd deploy && docker compose up
+```
+
+`deploy/compose.yaml` has a `meshx` service, which runs the render with
+`meshx run` (the same host, app catalog and file server as `meshx dev`, on
+ports 8080 and 8081), and a service per backend the render needs:
+
+| Type        | In the Compose project                                               |
+| ----------- | -------------------------------------------------------------------- |
+| `records`   | a schema per resource in one `postgres` service, kept in a volume    |
+| `messaging` | a `nats` service, across workloads                                   |
+| `blobstore` | a directory per resource in the `meshx` service's data volume        |
+| the rest    | as for `local`, in the `meshx` service                               |
+
+`deploy/meshx/` holds the render and copies of the `file://` components and
+app files it uses, so the folder runs wherever Docker does. `egress-secret`
+values aren't copied: one with `fromEnv` passes the variable through from the
+shell that runs `docker compose`, and one with `fromFile` is mounted read-only
+from where it is, which ties the project to this machine. The project does
+hold the passwords of the services it starts, and `meshx/seed`, which they
+derive from: keep it as private as their data.
+
+The project is plain Compose: add services or a `compose.override.yaml` as you
+like. Rendering again replaces `compose.yaml` and `meshx/` and keeps the seed,
+so the services' passwords stay the same; a render that fails changes
+nothing. If a workload fails to start, `meshx run` stops and the `meshx`
+service exits. `--image` picks the meshx image the project runs. `hostPath`
+volumes aren't supported for `compose` yet.
+
 ### Overrides
 
 An overrides file is a partial manifest that `meshx dev` and `meshx render`
 merge into a manifest before using it, the way kustomize patches a resource.
 Use it to run a manifest locally without editing it: a local build instead of
 the published image, or a value an environment would otherwise supply.
-`meshx deploy` never applies overrides.
+`meshx deploy` never applies overrides, and deploying a directory skips
+`*.overrides.yaml` files.
 
 A manifest's own overrides sit beside it (`meshx.yaml` takes
 `meshx.overrides.yaml`) and apply whenever the file exists, so you can keep
 the file out of version control. `--overrides <file>` applies another file to
 the app its `metadata.name` names; give it once per file. A manifest's own
 overrides apply first, then the given ones in order, and `meshx dev` reloads
-when any of them changes.
+when any of them changes. `meshx render` lists the overrides it applied, a
+`compose` render included. Relative paths in any overrides file, such as
+`file://` images, are relative to the manifest, not to the overrides file.
 
 ```yaml
 # meshx.overrides.yaml, beside the manifest

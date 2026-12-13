@@ -82,7 +82,7 @@ impl SecretParams {
             (Some(key), None) => {
                 ensure!(valid_env(key), "`fromEnv` needs a valid variable name");
                 let value = std::env::var_os(key)
-                    .with_context(|| format!("`{key}` is not set in meshx dev's environment"))?;
+                    .with_context(|| format!("`{key}` is not set in meshx's environment"))?;
                 SecretBytes::new(value.into_encoded_bytes())
             }
             (None, Some(path)) => read_file(&base_dir.join(path))?,

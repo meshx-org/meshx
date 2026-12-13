@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, ensure};
+use anyhow::{Context as _, bail, ensure};
 use clap::Args;
 use serde_json::{Map, Value, json};
 
@@ -14,7 +14,7 @@ use tracing::instrument;
 use crate::cli::{CliCommand, CliContext, CommandOutput};
 use crate::driver::{DriverHost, Limits};
 use crate::render::pipeline::{Level, Rendered};
-use crate::render::{Drivers, Options, Package, State, render};
+use crate::render::{Drivers, Options, Package, State, compose, render};
 
 #[derive(Args, Debug, Clone)]
 pub struct RenderCommand {
@@ -27,9 +27,14 @@ pub struct RenderCommand {
     /// `<name>.overrides.yaml`. May be given more than once.
     #[arg(long = "overrides", value_name = "FILE")]
     pub overrides: Vec<PathBuf>,
-    /// The target to render for. `local` is what `meshx dev` runs.
+    /// The target to render for. `local` is what `meshx dev` runs;
+    /// `compose` writes a Docker Compose project to `--out-dir`.
     #[arg(long, default_value = "local")]
     pub target: String,
+    /// For `compose`, the meshx image the project runs [default:
+    /// `ghcr.io/meshx-org/meshx:canary-v2`].
+    #[arg(long, value_name = "IMAGE")]
+    pub image: Option<String>,
     /// A driver component to use as well as the built-in ones. It takes
     /// precedence over a built-in driver for the same type.
     #[arg(long = "driver", value_name = "PATH")]
@@ -65,10 +70,21 @@ impl CliCommand for RenderCommand {
             }
             _ => State::default(),
         };
-        let mut inputs = if self.target == "local" {
-            local_inputs(ctx)
-        } else {
-            Map::new()
+        let compose = match (self.target.as_str(), &self.out_dir) {
+            ("compose", Some(dir)) => Some(compose::Output::open(dir).await?),
+            ("compose", None) => bail!(
+                "`--target compose` writes a Compose project: give it a directory with `--out-dir`"
+            ),
+            _ => None,
+        };
+        ensure!(
+            compose.is_some() || self.image.is_none(),
+            "`--image` is for `--target compose`"
+        );
+        let mut inputs = match (&compose, self.target.as_str()) {
+            (Some(project), _) => project.inputs(),
+            (None, "local") => local_inputs(ctx),
+            (None, _) => Map::new(),
         };
         for input in &self.inputs {
             let (key, value) = input
@@ -93,11 +109,22 @@ impl CliCommand for RenderCommand {
                 .await
                 .with_context(|| format!("failed to write '{}'", path.display()))?;
         }
-        if let Some(dir) = &self.out_dir {
-            write_output(dir, &rendered).await?;
+        match (&compose, &self.out_dir) {
+            (Some(project), _) => {
+                let image = self.image.as_deref().unwrap_or(compose::IMAGE);
+                project.write(&rendered, image).await?;
+            }
+            (None, Some(dir)) => write_output(dir, &rendered).await?,
+            (None, None) => {}
         }
+        let mut lines: Vec<String> = packages
+            .iter()
+            .flat_map(|p| &p.overrides)
+            .map(|o| format!("applied overrides {}", o.display()))
+            .collect();
+        lines.push(text(&rendered, self.out_dir.as_deref()));
         Ok(CommandOutput::ok(
-            text(&rendered, self.out_dir.as_deref()),
+            lines.join("\n"),
             Some(summary(&rendered)),
         ))
     }

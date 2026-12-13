@@ -39,7 +39,11 @@ impl Overrides {
     }
 
     fn parse(path: &Path, text: &str) -> anyhow::Result<Self> {
-        let document = manifest::to_json(text)?;
+        let mut document = manifest::to_json(text)?;
+        // An empty or all-comment file overrides nothing.
+        if document.is_null() {
+            document = Value::Object(Default::default());
+        }
         let Value::Object(top) = &document else {
             bail!("overrides are a mapping: a partial manifest");
         };
@@ -81,6 +85,13 @@ pub fn sibling(manifest: &Path) -> PathBuf {
     manifest.with_file_name(name)
 }
 
+/// Whether `path` is named as a manifest's own overrides are:
+/// `<stem>.overrides.<ext>`.
+pub fn is_sibling(path: &Path) -> bool {
+    path.file_stem()
+        .is_some_and(|stem| stem.to_string_lossy().ends_with(".overrides"))
+}
+
 /// The manifest at `path` as a document, with its sibling overrides and then
 /// the `given` ones that name its app merged in; and the overrides applied.
 pub async fn load_document(
@@ -100,7 +111,10 @@ pub async fn load_document(
 
     let mut applied = Vec::new();
     let own = sibling(path);
-    if tokio::fs::try_exists(&own).await.unwrap_or(false) {
+    let exists = tokio::fs::try_exists(&own)
+        .await
+        .with_context(|| format!("failed to read '{}'", own.display()))?;
+    if exists {
         let overrides = Overrides::load(&own).await?;
         if let Some(named) = &overrides.app {
             ensure!(
@@ -192,6 +206,21 @@ resources:
                 }},
             })
         );
+    }
+
+    #[test]
+    fn an_empty_file_overrides_nothing() {
+        let base = json!({"metadata": {"name": "shop"}});
+        assert_eq!(apply(base.clone(), ""), base);
+        assert_eq!(apply(base.clone(), "# workloads: {}\n"), base);
+    }
+
+    #[test]
+    fn a_sibling_is_recognised_by_name() {
+        assert!(is_sibling(Path::new("/p/meshx.overrides.yaml")));
+        assert!(is_sibling(Path::new("shop.overrides.yml")));
+        assert!(!is_sibling(Path::new("/p/meshx.yaml")));
+        assert!(!is_sibling(Path::new("/p/overrides.yaml")));
     }
 
     #[test]

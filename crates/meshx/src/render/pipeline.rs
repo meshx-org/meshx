@@ -46,11 +46,6 @@ pub struct Package {
 }
 
 impl Package {
-    /// Read and check the manifest at `path`, with its own overrides.
-    pub async fn load(path: &Path) -> anyhow::Result<Self> {
-        Self::load_with(path, &[]).await
-    }
-
     /// Read the manifests at `paths` with their own overrides and the files
     /// at `given`, each applied to the app it names.
     pub async fn load_all(paths: &[PathBuf], given: &[PathBuf]) -> anyhow::Result<Vec<Self>> {
@@ -123,10 +118,10 @@ impl Drivers {
     /// driver takes precedence over a built-in one for the same type.
     pub async fn load(host: &DriverHost, extra: &[PathBuf]) -> anyhow::Result<Self> {
         let mut entries = Vec::new();
-        for (name, bytes) in super::builtin::DRIVERS {
-            let driver = host.load(*name, bytes.to_vec()).await?;
-            entries.push(Entry::new(driver, true).await?);
-        }
+        let builtin = host
+            .load(super::builtin::NAME, super::builtin::WASM.to_vec())
+            .await?;
+        entries.push(Entry::new(builtin, true).await?);
         for path in extra {
             let driver = host.load_file(path).await?;
             entries.push(Entry::new(driver, false).await?);
@@ -206,6 +201,20 @@ fn choose(
     }
 }
 
+/// A driver names each type once per kind, as the contract says.
+fn unique_types(driver: &str, capabilities: &types::Capabilities) -> anyhow::Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for ty in &capabilities.types {
+        ensure!(
+            seen.insert((ty.kind == types::SubjectKind::Workload, ty.name.as_str())),
+            "driver `{driver}` describes {:?} type `{}` twice",
+            ty.kind,
+            ty.name
+        );
+    }
+    Ok(())
+}
+
 /// A driver and one of its types.
 #[derive(Clone, Copy, Debug)]
 struct Pick {
@@ -216,6 +225,7 @@ struct Pick {
 impl Entry {
     async fn new(driver: Driver, builtin: bool) -> anyhow::Result<Self> {
         let capabilities = driver.describe().await?;
+        unique_types(driver.name(), &capabilities)?;
         Ok(Self {
             name: driver.name().to_string(),
             driver,
@@ -349,7 +359,7 @@ pub struct Rendered {
     pub state: State,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     Resource,
@@ -1561,7 +1571,7 @@ resources:
         std::fs::write(dir.path().join("ui.wasm"), built("ui"))?;
         let path = dir.path().join("meshx.yaml");
         std::fs::write(&path, manifest)?;
-        let package = Package::load(&path).await?;
+        let package = Package::load_with(&path, &[]).await?;
         Ok((dir, package))
     }
 
@@ -1918,5 +1928,134 @@ resources:
             format!("{err:#}").contains("none of the manifests"),
             "{err:#}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_compose_render_is_a_project_meshx_run_can_apply() -> anyhow::Result<()> {
+        let manifest =
+            format!("{MANIFEST}  content: {{ type: records }}\n  bus: {{ type: messaging }}\n");
+        let (dir, package) = setup(&manifest).await?;
+        std::fs::create_dir_all(dir.path().join("assets"))?;
+        std::fs::write(dir.path().join("assets/index.html"), "<p>shop</p>")?;
+        let out = tempfile::tempdir()?;
+        let project = super::super::compose::Output::open(out.path()).await?;
+        let options = Options {
+            target: "compose".into(),
+            inputs: Value::Object(project.inputs()),
+            ..Options::default()
+        };
+        let rendered = render(&[package], &drivers().await?, &options, &State::default()).await?;
+        project.write(&rendered, "meshx:test").await?;
+        let text = std::fs::read_to_string(out.path().join("compose.yaml"))?;
+        let compose: Value = serde_yaml_ng::from_str(&text)?;
+        let services: Vec<&String> = compose["services"].as_object().unwrap().keys().collect();
+        assert_eq!(services, ["meshx", "nats", "postgres"]);
+        let meshx = &compose["services"]["meshx"];
+        assert_eq!(meshx["image"], "meshx:test");
+        // The secret's variable passes through; its value is never written.
+        assert_eq!(meshx["environment"], json!(["SHOP_TOKEN"]));
+        assert_eq!(
+            meshx["depends_on"]["postgres"]["condition"],
+            "service_healthy"
+        );
+        assert!(compose["volumes"].get("postgres-data").is_some());
+        let components = std::fs::read_dir(out.path().join("meshx/components"))?.count();
+        assert_eq!(components, 2);
+        assert!(
+            out.path()
+                .join("meshx/packages")
+                .read_dir()?
+                .flatten()
+                .any(|p| p.path().join("assets/index.html").is_file())
+        );
+
+        // What the container runs: the bundle applies as a dev render does,
+        // from the copies.
+        let bundle = super::super::compose::Bundle::read(&out.path().join("meshx"))
+            .await?
+            .into_rendered()?;
+        let applied = crate::dev_render::apply(&bundle).await?;
+        // The server runs; the app's UI is served to the shell.
+        assert_eq!(applied.workloads.len(), 1);
+        assert!(applied.served.values().any(|s| matches!(
+            s,
+            crate::dev_files::Served::File { path, .. }
+                if path.starts_with("/meshx/components/")
+        )));
+        for workload in &applied.workloads {
+            for component in &workload.spec.components {
+                assert!(
+                    component.image.starts_with("file:///meshx/components/"),
+                    "{}",
+                    component.image
+                );
+            }
+        }
+        let content = rendered
+            .subjects
+            .iter()
+            .find(|s| s.uid == "shop/content")
+            .unwrap();
+        assert_eq!(content.artifacts[0].kind, "compose-service");
+
+        // A secret read from a file is mounted, not copied.
+        let secret = dir.path().join("token.txt");
+        std::fs::write(&secret, "s3cret")?;
+        let mut with_file = rendered.clone();
+        let token = with_file
+            .subjects
+            .iter_mut()
+            .find(|s| s.uid == "shop/token")
+            .unwrap();
+        token.artifacts[0].content =
+            serde_json::to_vec(&json!({"fromFile": "token.txt", "destinations": ["https://x"]}))?;
+        project.write(&with_file, "meshx:test").await?;
+        let text = std::fs::read_to_string(out.path().join("compose.yaml"))?;
+        assert!(!text.contains("s3cret"));
+        let compose: Value = serde_yaml_ng::from_str(&text)?;
+        let mount = &compose["services"]["meshx"]["volumes"][2];
+        assert_eq!(mount["source"], json!(secret.display().to_string()));
+        let bundle = std::fs::read_to_string(out.path().join("meshx/bundle.json"))?;
+        assert!(!bundle.contains("s3cret") && !bundle.contains("token.txt"));
+
+        // A render that fails leaves the project as it was.
+        std::fs::remove_file(&secret)?;
+        let err = project.write(&with_file, "meshx:test").await.unwrap_err();
+        assert!(err.to_string().contains("isn't a file"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(out.path().join("compose.yaml"))?,
+            text
+        );
+        assert_eq!(
+            std::fs::read_dir(out.path().join("meshx/components"))?.count(),
+            2
+        );
+        let entries: Vec<_> = std::fs::read_dir(out.path())?
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(entries.len(), 2, "{entries:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_driver_describes_each_type_once() {
+        use types::SubjectKind::{Resource, Workload};
+        let fine = driver(
+            "d",
+            vec![
+                typed("records", Resource, &[]),
+                typed("records", Workload, &[]),
+            ],
+        );
+        unique_types("d", &fine).unwrap();
+        let twice = driver(
+            "d",
+            vec![
+                typed("records", Resource, &[]),
+                typed("records", Resource, &[]),
+            ],
+        );
+        let err = unique_types("d", &twice).unwrap_err();
+        assert!(err.to_string().contains("twice"), "{err}");
     }
 }

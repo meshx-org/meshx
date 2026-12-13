@@ -177,7 +177,7 @@ impl Session {
 
     /// The files a render reads: the manifests, their own overrides whether
     /// they exist yet or not, and the given overrides.
-    pub(crate) fn inputs(&self) -> Vec<PathBuf> {
+    pub(crate) fn watched_files(&self) -> Vec<PathBuf> {
         let mut files = self.manifests.clone();
         files.extend(self.manifests.iter().map(|m| overrides::sibling(m)));
         files.extend(self.overrides.iter().cloned());
@@ -300,7 +300,9 @@ pub(crate) async fn apply(rendered: &Rendered) -> anyhow::Result<Applied> {
                         subject.kind == Kind::Workload,
                         "resource `{uid}` returned a `wash-workload` artifact"
                     );
-                    specs.push(artifact.json()?);
+                    let mut spec: WorkloadSpec = artifact.json()?;
+                    subscriptions_to_components(&mut spec);
+                    specs.push(spec);
                 }
                 "egress-secret" => {
                     let secret =
@@ -399,6 +401,12 @@ pub(crate) async fn apply(rendered: &Rendered) -> anyhow::Result<Applied> {
                         uid,
                     )?;
                 }
+                // Only a Compose project runs these, and `meshx run`'s
+                // bundle leaves them out.
+                "compose-service" => warn!(
+                    uid = %subject.uid,
+                    "ignoring a Compose service, which only the `compose` target runs"
+                ),
                 "served-content" => serve(
                     artifact.name.clone(),
                     Served::Content {
@@ -433,9 +441,60 @@ pub(crate) async fn apply(rendered: &Rendered) -> anyhow::Result<Applied> {
     })
 }
 
+/// Give each component the subjects its workload's `wasmcloud:messaging`
+/// handler binding subscribes to. wash-runtime's in-memory messaging reads a
+/// handler's subscriptions from its component's config only (its NATS
+/// messaging reads them there first), so the binding's alone would subscribe
+/// to nothing. A component's own `subscriptions` stay.
+fn subscriptions_to_components(spec: &mut WorkloadSpec) {
+    let Some(subscriptions) = spec
+        .host_interfaces
+        .iter()
+        .filter(|i| i.namespace == "wasmcloud" && i.package == "messaging")
+        .filter(|i| i.interfaces.iter().any(|name| name == "handler"))
+        .find_map(|i| i.config.get("subscriptions"))
+        .cloned()
+    else {
+        return;
+    };
+    for component in &mut spec.components {
+        component
+            .local_resources
+            .config
+            .entry("subscriptions".into())
+            .or_insert_with(|| subscriptions.clone());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_handler_bindings_subjects_reach_its_components() {
+        let mut spec: WorkloadSpec = serde_json::from_value(json!({
+            "namespace": "shop",
+            "name": "worker",
+            "components": [
+                {"name": "a", "image": "file:///a.wasm", "digest": "sha256:a"},
+                {"name": "b", "image": "file:///b.wasm", "digest": "sha256:b",
+                 "localResources": {"config": {"subscriptions": "own"}}},
+            ],
+            "hostInterfaces": [
+                {"namespace": "wasmcloud", "package": "messaging",
+                 "interfaces": ["handler", "types"],
+                 "config": {"subscriptions": "orders.*,jobs"}},
+            ],
+        }))
+        .unwrap();
+        subscriptions_to_components(&mut spec);
+        let subscriptions: Vec<&str> = spec
+            .components
+            .iter()
+            .map(|c| c.local_resources.config["subscriptions"].as_str())
+            .collect();
+        assert_eq!(subscriptions, ["orders.*,jobs", "own"]);
+    }
     use crate::render::world::tests::component;
 
     const WIT: &str = r#"
