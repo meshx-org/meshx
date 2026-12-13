@@ -1,0 +1,37 @@
+# OSV-Scanner configuration: advisories accepted for meshx, each with its reason.
+# https://google.github.io/osv-scanner/configuration/
+#
+# OpenSSF Scorecard's Vulnerabilities check reads this file. cargo-deny reads
+# deny.toml instead: an advisory accepted in both places has the same reason in
+# both. Drop an entry once its fix is in Cargo.lock.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0620"
+# curve25519-dalek 4.1.3, via nkeys 0.4.5 -> ed25519-dalek 2.2.0 (used by
+# wash-runtime and async-nats), computes wrong results in its AVX-512 backend.
+# On 4.x that backend is compiled only by a nightly compiler. meshx's release
+# binaries and images build on stable (rust-toolchain.toml pins it), so the
+# backend is never in a shipped build. The fuzz harnesses build on nightly, but
+# they are not shipped. The fix, 5.1.0, needs ed25519-dalek 3.x, which no nkeys
+# release uses yet, and 4.2.0 is yanked. Mirrors deny.toml.
+reason = "Not affected: the AVX-512 backend is compiled only on nightly in curve25519-dalek 4.x, and meshx ships stable builds. Blocked on nkeys moving to ed25519-dalek 3.x."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+# chrono is unmaintained, with no fixed version. It comes in through
+# cedar-policy-core, object_store (wash-runtime) and oci-client.
+reason = "Unmaintained-crate notice, no fixed version; transitive via cedar-policy-core, object_store and oci-client."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0542"
+# humantime is unmaintained, with no fixed version. It comes in only through
+# object_store, a dependency of wash-runtime.
+reason = "Unmaintained-crate notice, no fixed version; transitive via object_store (wash-runtime)."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0449"
+# unsafe-libyaml is unmaintained, with no fixed version. It comes in through
+# serde_yaml (used by meshx and by figment) and serde_yaml_ng (used by meshx).
+# Removing it means moving meshx's YAML handling, and figment's, to a
+# maintained crate.
+reason = "Unmaintained-crate notice, no fixed version; via serde_yaml (meshx, figment) and serde_yaml_ng (meshx). Remove when meshx moves to a maintained YAML crate."
