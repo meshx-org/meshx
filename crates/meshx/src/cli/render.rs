@@ -22,6 +22,11 @@ pub struct RenderCommand {
     /// same `id` are one resource.
     #[arg(value_name = "MANIFEST", default_value = "./meshx.yaml")]
     pub manifests: Vec<PathBuf>,
+    /// An overrides file: a partial manifest merged into the manifest of the
+    /// app its `metadata.name` names, after that manifest's own
+    /// `<name>.overrides.yaml`. May be given more than once.
+    #[arg(long = "overrides", value_name = "FILE")]
+    pub overrides: Vec<PathBuf>,
     /// The target to render for. `local` is what `meshx dev` runs.
     #[arg(long, default_value = "local")]
     pub target: String,
@@ -49,14 +54,7 @@ pub struct RenderCommand {
 impl CliCommand for RenderCommand {
     #[instrument(level = "debug", skip_all, name = "render")]
     async fn handle(&self, ctx: &CliContext) -> anyhow::Result<CommandOutput> {
-        let mut packages = Vec::new();
-        for path in &self.manifests {
-            packages.push(
-                Package::load(path)
-                    .await
-                    .with_context(|| format!("failed to read '{}'", path.display()))?,
-            );
-        }
+        let packages = Package::load_all(&self.manifests, &self.overrides).await?;
         let previous = match &self.state {
             Some(path) if path.exists() => {
                 let text = tokio::fs::read_to_string(path)

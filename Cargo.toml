@@ -105,6 +105,8 @@ wit-component = {workspace = true}
 wit-parser = {workspace = true, features = ["std"]}
 # Checks params, metadata and binding config against the schemas drivers declare.
 jsonschema = {workspace = true}
+# Merges overrides into manifests (JSON Merge Patch, RFC 7396).
+json-patch = {workspace = true}
 meshx-query-store = {path = "crates/meshx-query-store"}
 
 # Locking the WIT package cache
@@ -191,6 +193,7 @@ fastrand = {version = "2", default-features = false, features = ["std"]}
 futures = {version = "0.3", default-features = false, features = ["std", "async-await"]}
 http = {version = "1", default-features = false}
 jsonschema = {version = "0.66", default-features = false}
+json-patch = {version = "6", default-features = false}
 jiff = {version = "0.2", default-features = false, features = ["std"]}
 oci-client = {version = "0.17", default-features = false, features = ["rustls-tls"]}
 rcgen = {version = "0.14.7", default-features = false}

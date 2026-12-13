@@ -42,6 +42,12 @@ pub struct DevCommand {
     #[clap(name = "manifest-file", default_value = "./meshx.yaml")]
     pub manifest_paths: Vec<PathBuf>,
 
+    /// An overrides file: a partial manifest merged into the manifest of the
+    /// app its `metadata.name` names, after that manifest's own
+    /// `<name>.overrides.yaml`. May be given more than once.
+    #[clap(long = "overrides", value_name = "FILE")]
+    pub overrides: Vec<PathBuf>,
+
     /// The address on which the HTTP server will listen. Overrides `dev.address`
     /// in config; defaults to 0.0.0.0:8080.
     #[clap(long = "address")]
@@ -209,6 +215,17 @@ impl CliCommand for DevCommand {
             );
             manifest_paths.push(absolute);
         }
+        let mut overrides = Vec::new();
+        for path in &self.overrides {
+            let absolute = std::path::absolute(path)
+                .with_context(|| format!("invalid overrides path '{}'", path.display()))?;
+            ensure!(
+                absolute.is_file(),
+                "overrides '{}' do not exist",
+                absolute.display()
+            );
+            overrides.push(absolute);
+        }
         info!(manifests = ?manifest_paths, "watching for updates");
 
         let mut running = HashMap::new();
@@ -285,7 +302,9 @@ impl CliCommand for DevCommand {
             .context("failed to start the app registry")?;
         let mut catalog = Installer::new(http_socket, inputs.tls, install_token)?;
 
-        let mut session = Session::new(manifest_paths.clone(), &inputs, state_path).await?;
+        let mut session = Session::new(manifest_paths.clone(), &inputs, state_path)
+            .await?
+            .with_overrides(overrides);
         match session.render().await {
             Ok(applied) => apply(&host, &router, &files, &mut catalog, &mut running, applied).await,
             Err(e) => error!("failed to render the manifests: {e:#}"),
@@ -293,10 +312,11 @@ impl CliCommand for DevCommand {
 
         let (mut watcher, mut watcher_rx) = create_async_watcher()?;
 
-        // Watch each manifest's directory, not the file: a save that replaces
-        // the file would otherwise end the watch.
+        // Watch each input's directory, not the file: a save that replaces
+        // the file would otherwise end the watch, and a manifest's overrides
+        // may not exist yet.
         let mut watched = std::collections::BTreeSet::new();
-        for path in session.manifests() {
+        for path in session.inputs() {
             let dir = path.parent().unwrap_or(Path::new("/")).to_path_buf();
             if watched.insert(dir.clone()) {
                 watcher.watch(&dir, RecursiveMode::NonRecursive)?;
@@ -323,10 +343,11 @@ impl CliCommand for DevCommand {
                 Some(res) = watcher_rx.recv() => {
                     match res {
                         Ok(event) => {
+                            let inputs = session.inputs();
                             let touches_manifest = event
                                 .paths
                                 .iter()
-                                .any(|p| session.manifests().contains(p));
+                                .any(|p| inputs.contains(p));
                             if !touches_manifest || event.kind.is_access() {
                                 continue;
                             }
@@ -334,7 +355,7 @@ impl CliCommand for DevCommand {
                             // and coalesce the burst into one reload.
                             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                             while watcher_rx.try_recv().is_ok() {}
-                            if !session.manifests().iter().all(|p| p.is_file()) {
+                            if !session.required().all(|p| p.is_file()) {
                                 continue;
                             }
                             info!("manifest changed, reloading");

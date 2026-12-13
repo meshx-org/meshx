@@ -28,6 +28,10 @@ advisory or CVE IDs, so you can tell whether you need to upgrade.
 - `meshx render` runs drivers over manifests for a target (`--target`, `local`
   by default) and shows or writes (`--out-dir`) what the target would apply.
   `--driver` adds driver components, which take precedence over built-in ones.
+- `meshx dev` and `meshx render` apply overrides: partial manifests merged in
+  with JSON Merge Patch. A manifest's `<name>.overrides.yaml` beside it applies
+  when it exists, and `--overrides <file>` applies a file to the app its
+  `metadata.name` names. `meshx deploy` doesn't apply them.
 - `meshx deploy` deploys a manifest to MeshX Cloud.
 - `meshx-query-store`, the `meshx:query@0.2.0` host plugin for wash-runtime:
   components claim tables and query them on SQLite, Postgres or MySQL.

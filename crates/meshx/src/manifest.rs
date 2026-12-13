@@ -279,7 +279,11 @@ pub async fn load(path: &Path) -> anyhow::Result<Manifest> {
 
 /// Parse and check a manifest.
 pub fn parse(text: &str) -> anyhow::Result<Manifest> {
-    let document = to_json(text)?;
+    from_document(to_json(text)?)
+}
+
+/// Check a manifest already read by [`to_json`], with any overrides merged in.
+pub fn from_document(document: Value) -> anyhow::Result<Manifest> {
     let Value::Object(mut top) = document else {
         bail!("a manifest is a mapping with `apiVersion`, `metadata` and `workloads`");
     };

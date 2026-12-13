@@ -19,5 +19,6 @@ pub mod host_control;
 pub mod inspect;
 pub mod manifest;
 pub mod new;
+pub mod overrides;
 pub mod render;
 pub(crate) mod wit;
