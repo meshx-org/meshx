@@ -263,7 +263,11 @@ pub(crate) async fn apply(rendered: &Rendered) -> anyhow::Result<Applied> {
             at.starts_with('/'),
             "`{uid}` serves `{at}`, which is not a URL path"
         );
-        if let Some((_, other)) = served.get(&at) {
+        if let Some((same, other)) = served.get(&at) {
+            // Two workloads of one app both serve its package files.
+            if *same == what {
+                return Ok(());
+            }
             bail!("`{uid}` and `{other}` both serve `{at}`");
         }
         served.insert(at, (what, uid.to_string()));
@@ -594,6 +598,36 @@ resources:
         )
         .unwrap();
         assert!(session.render().await.unwrap().workloads.is_empty());
+    }
+
+    // Both serve the package's files at the same path, which is one claim.
+    #[tokio::test]
+    async fn two_app_workloads_share_their_package_files() {
+        let dir = project();
+        let manifest = MANIFEST.replace(
+            "resources:\n",
+            "  settings:\n    components:\n      - name: settings\n        image: file://ui.wasm\nresources:\n",
+        );
+        std::fs::write(dir.path().join("meshx.yaml"), manifest).unwrap();
+        let mut session = Session::new(
+            vec![dir.path().join("meshx.yaml")],
+            &inputs("seed"),
+            dir.path().join("state.json"),
+        )
+        .await
+        .unwrap();
+        let applied = session.render().await.unwrap();
+        assert_eq!(
+            applied.served["/apps/shop/files/"],
+            Served::Dir(dir.path().join("assets"))
+        );
+        assert!(
+            applied
+                .served
+                .contains_key("/apps/shop/settings/settings.wasm"),
+            "{:?}",
+            applied.served.keys().collect::<Vec<_>>()
+        );
     }
 
     #[tokio::test]

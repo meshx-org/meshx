@@ -321,6 +321,7 @@ fn status(e: ApiError) -> &'static str {
         ApiError::NotFound(_) => "not-found",
         ApiError::Invalid(_) => "invalid",
         ApiError::Conflict(_) => "conflict",
+        ApiError::Unauthorized => "unauthorized",
     }
 }
 
@@ -565,6 +566,98 @@ fn files_alone_make_an_app_and_unchanged_files_are_not_rewritten() {
         .unwrap();
         assert_eq!(db.ids("app_asset"), ["notes/assets/themes/dark.json"]);
     });
+}
+
+#[test]
+fn an_empty_file_list_leaves_no_bare_app() {
+    let db = Memory::new();
+    block_on(async {
+        // Nothing to install: no app row appears.
+        put_assets(&db, "notes", &AssetsBody { assets: vec![] })
+            .await
+            .unwrap();
+        assert!(db.ids("app").is_empty());
+
+        // Files, then none: the app goes with them.
+        let (_, svg) = svg_file();
+        put_assets(&db, "notes", &AssetsBody { assets: vec![svg] })
+            .await
+            .unwrap();
+        put_assets(&db, "notes", &AssetsBody { assets: vec![] })
+            .await
+            .unwrap();
+        assert!(db.ids("app").is_empty());
+        assert!(db.ids("app_asset").is_empty());
+
+        // An app with a handler keeps it.
+        put_handler(&db, "mail", "ui", &mail_ui()).await.unwrap();
+        put_assets(&db, "mail", &AssetsBody { assets: vec![] })
+            .await
+            .unwrap();
+        assert_eq!(db.ids("app"), ["mail"]);
+
+        // A bare row left by an older registry can still be removed.
+        db.seed("app", "stale", &[("name", text("stale"))]);
+        delete_assets(&db, "stale").await.unwrap();
+        assert_eq!(db.ids("app"), ["mail"]);
+        assert_eq!(
+            status(delete_assets(&db, "stale").await.unwrap_err()),
+            "not-found"
+        );
+    });
+}
+
+#[test]
+fn the_app_shows_its_ui_handlers_renderer() {
+    let db = Memory::new();
+    block_on(async {
+        put_handler(&db, "mail", "provider", &mail_provider())
+            .await
+            .unwrap();
+        assert!(matches!(
+            db.get("app", "mail", "renderer_type"),
+            Some(store::Value::Null) | None
+        ));
+
+        put_handler(&db, "mail", "ui", &mail_ui()).await.unwrap();
+        assert!(matches!(
+            db.get("app", "mail", "renderer_type"),
+            Some(store::Value::Text(t)) if t == "component"
+        ));
+        assert!(matches!(
+            db.get("app", "mail", "renderer_ref"),
+            Some(store::Value::Text(t)) if t == "mail-ui"
+        ));
+
+        // Reinstalling the service leaves the UI's renderer in place.
+        put_handler(&db, "mail", "provider", &mail_provider())
+            .await
+            .unwrap();
+        assert!(matches!(
+            db.get("app", "mail", "renderer_ref"),
+            Some(store::Value::Text(t)) if t == "mail-ui"
+        ));
+
+        // Without its UI the app has no renderer.
+        delete_handler(&db, "mail", "ui").await.unwrap();
+        assert_eq!(db.ids("app"), ["mail"]);
+        assert!(matches!(
+            db.get("app", "mail", "renderer_ref"),
+            Some(store::Value::Null) | None
+        ));
+    });
+}
+
+#[test]
+fn install_routes_take_the_deployers_token_when_one_is_set() {
+    use crate::routes::authorized;
+    assert!(authorized(None, None));
+    assert!(authorized(Some(""), None));
+    assert!(authorized(Some("s3cret"), Some("Bearer s3cret")));
+    assert!(!authorized(Some("s3cret"), None));
+    assert!(!authorized(Some("s3cret"), Some("Bearer s3cre")));
+    assert!(!authorized(Some("s3cret"), Some("Bearer s3cret2")));
+    assert!(!authorized(Some("s3cret"), Some("s3cret")));
 }
 
 fn svg_hash() -> String {

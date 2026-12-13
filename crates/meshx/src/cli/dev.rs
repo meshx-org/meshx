@@ -278,11 +278,12 @@ impl CliCommand for DevCommand {
         };
 
         // The app catalog runs before any app is rendered into it.
-        let registry = dev_catalog::workload(&ctx.data_dir(), &project)?;
+        let install_token = dev_catalog::install_token();
+        let registry = dev_catalog::workload(&ctx.data_dir(), &project, &install_token)?;
         let registry_id = workload_start(host.as_ref(), &router, registry)
             .await
             .context("failed to start the app registry")?;
-        let mut catalog = Installer::new(http_socket, inputs.tls)?;
+        let mut catalog = Installer::new(http_socket, inputs.tls, install_token)?;
 
         let mut session = Session::new(manifest_paths.clone(), &inputs, state_path).await?;
         match session.render().await {

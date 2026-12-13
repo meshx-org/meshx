@@ -332,6 +332,54 @@ async fn app_left_empty(
     Ok(true)
 }
 
+/// The renderer an app shows: its UI (`activity`) handler's, the first by id
+/// when it has several, and none when it has no UI. `changed` is the handler
+/// being written (`now`) or deleted (`now` is `None`).
+async fn app_renderer(
+    client: &impl Backend,
+    app: &str,
+    changed: &str,
+    now: Option<&HandlerSpec>,
+) -> Result<Cells, ApiError> {
+    let rows = child_rows(
+        client,
+        "app_handler",
+        "app_id",
+        app,
+        &["app_id", "kind", "renderer_type", "renderer_ref"],
+    )
+    .await?;
+    let mut candidates: Vec<(String, Option<String>, Option<String>)> = rows
+        .iter()
+        .filter_map(|r| {
+            let id = query::str_of(r, "id")?;
+            (id != changed && query::str_of(r, "kind").as_deref() == Some("activity")).then(|| {
+                (
+                    id,
+                    query::str_of(r, "renderer_type"),
+                    query::str_of(r, "renderer_ref"),
+                )
+            })
+        })
+        .collect();
+    if let Some(spec) = now.filter(|s| s.kind == "activity") {
+        candidates.push((
+            changed.to_string(),
+            Some(spec.renderer.kind.clone()),
+            spec.renderer.reference.clone(),
+        ));
+    }
+    candidates.sort();
+    let (kind, reference) = candidates
+        .into_iter()
+        .next()
+        .map_or((None, None), |(_, k, r)| (k, r));
+    Ok(vec![
+        cell("renderer_type", opt_text(kind.as_deref())),
+        cell("renderer_ref", opt_text(reference.as_deref())),
+    ])
+}
+
 // ---------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------
@@ -436,13 +484,14 @@ pub(crate) async fn put_handler(
 
     let mut batch = Vec::new();
 
-    let app_cells = vec![
+    let mut app_cells = vec![
         cell("name", text(&entry.app.label)),
         cell("icon_type", text(&entry.app.icon.kind)),
         cell("icon_value", text(&entry.app.icon.value)),
         cell("accent", opt_text(entry.app.accent.as_deref())),
         cell("version", opt_text(entry.app.version.as_deref())),
     ];
+    app_cells.extend(app_renderer(client, app, &handler, Some(&entry.handler)).await?);
     if row_by_id(client, "app", app, &["name"]).await?.is_some() {
         batch.push(patch("app", app, app_cells));
     } else {
@@ -533,6 +582,12 @@ pub(crate) async fn delete_handler(
     batch.push(delete("app_handler", &handler));
     if app_left_empty(client, app, Some(&handler), false).await? {
         batch.push(delete("app", app));
+    } else {
+        batch.push(patch(
+            "app",
+            app,
+            app_renderer(client, app, &handler, None).await?,
+        ));
     }
     client.mutate(batch).await?;
     Ok(())
@@ -635,6 +690,11 @@ pub(crate) async fn put_assets(
             "{} files; at most {MAX_ASSETS} per app",
             body.assets.len()
         )));
+    }
+    // No files is no files: never a bare app row that nothing can remove.
+    if body.assets.is_empty() {
+        remove_assets(client, app).await?;
+        return Ok(());
     }
 
     let mut wanted = Vec::new();
@@ -748,17 +808,30 @@ pub(crate) async fn put_assets(
 /// Remove the app's files; and the app row too when nothing else is left
 /// of it.
 pub(crate) async fn delete_assets(client: &impl Backend, app: &str) -> Result<(), ApiError> {
-    let existing = child_ids(client, "app_asset", "app_id", app).await?;
-    if existing.is_empty() {
+    if !remove_assets(client, app).await? {
         return Err(ApiError::not_found("app has no files"));
     }
-    let mut batch: Vec<store::Mutation> =
-        existing.iter().map(|id| delete("app_asset", id)).collect();
-    if app_left_empty(client, app, None, true).await? {
+    Ok(())
+}
+
+/// Delete the app's files, and the app row when nothing else is left of it;
+/// whether there was anything to delete.
+async fn remove_assets(client: &impl Backend, app: &str) -> Result<bool, ApiError> {
+    let mut batch: Vec<store::Mutation> = child_ids(client, "app_asset", "app_id", app)
+        .await?
+        .iter()
+        .map(|id| delete("app_asset", id))
+        .collect();
+    if row_by_id(client, "app", app, &["name"]).await?.is_some()
+        && app_left_empty(client, app, None, true).await?
+    {
         batch.push(delete("app", app));
     }
+    if batch.is_empty() {
+        return Ok(false);
+    }
     client.mutate(batch).await?;
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

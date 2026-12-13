@@ -1,6 +1,7 @@
 //! HTTP handlers — extract, call query, map to DTO.
 
-use axum::extract::Path;
+use axum::extract::{FromRequestParts, Path};
+use axum::http::request::Parts;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -175,6 +176,12 @@ pub async fn get_asset(Path((id, path)): Path<(String, String)>) -> Result<Respo
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    // A package's HTML or SVG opened directly must not run as this origin,
+    // which also takes the install writes. As an image it is unaffected.
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox"),
+    );
     if let Some(etag) = file
         .hash
         .and_then(|h| HeaderValue::from_str(&format!("\"{h}\"")).ok())
@@ -185,8 +192,52 @@ pub async fn get_asset(Path((id, path)): Path<(String, String)>) -> Result<Respo
 }
 
 // ---------------------------------------------------------------------------
-// Install writes — internal only (the deployer), never routed publicly.
+// Install writes — for the deployer only.
 // ---------------------------------------------------------------------------
+
+/// The environment variable that holds the deployer's token. When the host
+/// sets it, as `meshx dev` does, every install request must carry it as
+/// `Authorization: Bearer <token>`. Without it the deployment must keep the
+/// install routes off any public route.
+pub const INSTALL_TOKEN_ENV: &str = "MESHX_REGISTRY_INSTALL_TOKEN";
+
+/// An install request the deployer sent.
+pub struct Deployer;
+
+impl<S: Send + Sync> FromRequestParts<S> for Deployer {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, ApiError> {
+        let expected = std::env::var(INSTALL_TOKEN_ENV).ok();
+        let given = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok());
+        if authorized(expected.as_deref(), given) {
+            Ok(Deployer)
+        } else {
+            Err(ApiError::Unauthorized)
+        }
+    }
+}
+
+/// Whether `authorization` carries the `expected` token; anything does when
+/// no token is set.
+pub(crate) fn authorized(expected: Option<&str>, authorization: Option<&str>) -> bool {
+    let Some(expected) = expected.filter(|t| !t.is_empty()) else {
+        return true;
+    };
+    let Some(given) = authorization.and_then(|v| v.strip_prefix("Bearer ")) else {
+        return false;
+    };
+    // Compared in time that does not depend on where they differ.
+    given.len() == expected.len()
+        && given
+            .bytes()
+            .zip(expected.bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
 
 /// Install one handler: upsert the app row and the handler `<app>.<workload>`,
 /// replace its imports and endpoint grants.
@@ -197,12 +248,14 @@ pub async fn get_asset(Path((id, path)): Path<(String, String)>) -> Result<Respo
     request_body = install::HandlerEntry,
     responses(
         (status = 204),
+        (status = 401, body = ErrorBody),
         (status = 400, body = ErrorBody),
         (status = 409, body = ErrorBody),
         (status = 503, body = ErrorBody),
     ),
 )]
 pub async fn put_handler(
+    _: Deployer,
     Path((app, workload)): Path<(String, String)>,
     Json(entry): Json<install::HandlerEntry>,
 ) -> Result<StatusCode, ApiError> {
@@ -219,11 +272,13 @@ pub async fn put_handler(
     params(("app" = String, Path), ("workload" = String, Path)),
     responses(
         (status = 204),
+        (status = 401, body = ErrorBody),
         (status = 404, body = ErrorBody),
         (status = 503, body = ErrorBody),
     ),
 )]
 pub async fn delete_handler(
+    _: Deployer,
     Path((app, workload)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let client = query::open().await?;
@@ -239,12 +294,14 @@ pub async fn delete_handler(
     request_body = install::FiltersBody,
     responses(
         (status = 204),
+        (status = 401, body = ErrorBody),
         (status = 400, body = ErrorBody),
         (status = 404, body = ErrorBody),
         (status = 503, body = ErrorBody),
     ),
 )]
 pub async fn put_filters(
+    _: Deployer,
     Path((app, workload, export)): Path<(String, String, String)>,
     Json(body): Json<install::FiltersBody>,
 ) -> Result<StatusCode, ApiError> {
@@ -260,11 +317,13 @@ pub async fn put_filters(
     params(("app" = String, Path), ("workload" = String, Path), ("export" = String, Path)),
     responses(
         (status = 204),
+        (status = 401, body = ErrorBody),
         (status = 404, body = ErrorBody),
         (status = 503, body = ErrorBody),
     ),
 )]
 pub async fn delete_filters(
+    _: Deployer,
     Path((app, workload, export)): Path<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let client = query::open().await?;
@@ -281,11 +340,13 @@ pub async fn delete_filters(
     request_body = install::AssetsBody,
     responses(
         (status = 204),
+        (status = 401, body = ErrorBody),
         (status = 400, body = ErrorBody),
         (status = 503, body = ErrorBody),
     ),
 )]
 pub async fn put_assets(
+    _: Deployer,
     Path(app): Path<String>,
     Json(body): Json<install::AssetsBody>,
 ) -> Result<StatusCode, ApiError> {
@@ -302,11 +363,12 @@ pub async fn put_assets(
     params(("app" = String, Path)),
     responses(
         (status = 204),
+        (status = 401, body = ErrorBody),
         (status = 404, body = ErrorBody),
         (status = 503, body = ErrorBody),
     ),
 )]
-pub async fn delete_assets(Path(app): Path<String>) -> Result<StatusCode, ApiError> {
+pub async fn delete_assets(_: Deployer, Path(app): Path<String>) -> Result<StatusCode, ApiError> {
     let client = query::open().await?;
     install::delete_assets(&client, &app).await?;
     Ok(StatusCode::NO_CONTENT)

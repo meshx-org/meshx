@@ -19,7 +19,7 @@ use sha2::{Digest as _, Sha256};
 use tracing::{debug, info, warn};
 
 use crate::dev_utils::DevWorkload;
-use crate::render::spec::{ComponentSpec, InterfaceSpec, WorkloadSpec};
+use crate::render::spec::{ComponentSpec, InterfaceSpec, LocalResourcesSpec, WorkloadSpec};
 
 /// The registry component, built by build.rs.
 const APP_REGISTRY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app-registry.wasm"));
@@ -108,7 +108,20 @@ fn encode(segment: &str) -> String {
 
 /// The registry's workload for the project whose key is `project`. Its
 /// database starts empty.
-pub(crate) fn workload(data_dir: &Path, project: &str) -> anyhow::Result<DevWorkload> {
+/// The variable that gives the registry the token its install routes take.
+const INSTALL_TOKEN_ENV: &str = "MESHX_REGISTRY_INSTALL_TOKEN";
+
+/// A token for this session's install requests: the registry is reachable
+/// wherever the ingress is, and only this process may write to it.
+pub(crate) fn install_token() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+pub(crate) fn workload(
+    data_dir: &Path,
+    project: &str,
+    install_token: &str,
+) -> anyhow::Result<DevWorkload> {
     let dir = data_dir.join(DEV_CATALOG_DIR);
     std::fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
 
@@ -147,6 +160,13 @@ pub(crate) fn workload(data_dir: &Path, project: &str) -> anyhow::Result<DevWork
             components: vec![ComponentSpec {
                 name: "registry".into(),
                 image: format!("file://{}", image.display()),
+                local_resources: LocalResourcesSpec {
+                    environment: BTreeMap::from([(
+                        INSTALL_TOKEN_ENV.to_string(),
+                        install_token.to_string(),
+                    )]),
+                    ..LocalResourcesSpec::default()
+                },
                 ..ComponentSpec::default()
             }],
             host_interfaces: vec![
@@ -181,13 +201,15 @@ pub(crate) fn workload(data_dir: &Path, project: &str) -> anyhow::Result<DevWork
 pub(crate) struct Installer {
     client: reqwest::Client,
     base: String,
+    /// What the registry's install routes take, from [`install_token`].
+    token: String,
     /// What is installed, by the digest of its body.
     installed: BTreeMap<CatalogKey, String>,
 }
 
 impl Installer {
     /// An installer for the registry behind `meshx dev`'s ingress at `http`.
-    pub(crate) fn new(http: SocketAddr, tls: bool) -> anyhow::Result<Self> {
+    pub(crate) fn new(http: SocketAddr, tls: bool, token: String) -> anyhow::Result<Self> {
         // Reach the ingress on loopback whatever address it listens on.
         let ip = if http.ip().is_unspecified() {
             match http {
@@ -202,11 +224,14 @@ impl Installer {
             // A dev certificate is rarely one this client trusts; the peer is
             // this process's own ingress.
             .danger_accept_invalid_certs(tls)
+            // The registry is on this machine; a proxy would get every file.
+            .no_proxy()
             .build()?;
         let scheme = if tls { "https" } else { "http" };
         Ok(Self {
             client,
             base: format!("{scheme}://{REGISTRY_HOST}:{}", http.port()),
+            token,
             installed: BTreeMap::new(),
         })
     }
@@ -269,7 +294,8 @@ impl Installer {
     ) -> anyhow::Result<()> {
         let mut request = self
             .client
-            .request(method, format!("{}{}", self.base, key.path()));
+            .request(method, format!("{}{}", self.base, key.path()))
+            .bearer_auth(&self.token);
         if let Some(body) = body {
             request = request.json(body);
         }
@@ -435,10 +461,10 @@ mod tests {
     #[test]
     fn the_registry_workload_starts_from_an_empty_database() {
         let data = tempfile::tempdir().unwrap();
-        let first = workload(data.path(), "p").unwrap();
+        let first = workload(data.path(), "p", "t0k3n").unwrap();
         let db = data.path().join(DEV_CATALOG_DIR).join("p.db");
         std::fs::write(&db, "old").unwrap();
-        let second = workload(data.path(), "p").unwrap();
+        let second = workload(data.path(), "p", "t0k3n").unwrap();
         assert!(!db.exists());
         assert_eq!(first, second);
         let image = second.spec.components[0]
@@ -446,6 +472,10 @@ mod tests {
             .strip_prefix("file://")
             .unwrap();
         assert_eq!(std::fs::read(image).unwrap(), APP_REGISTRY);
+        assert_eq!(
+            second.spec.components[0].local_resources.environment[INSTALL_TOKEN_ENV],
+            "t0k3n"
+        );
         let query = &second.spec.host_interfaces[0];
         assert_eq!(query.name.as_deref(), Some(SOURCE));
         assert_eq!(

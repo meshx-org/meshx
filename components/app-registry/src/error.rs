@@ -22,6 +22,8 @@ pub enum ApiError {
     Invalid(String),
     /// The write collides with a row that belongs to something else.
     Conflict(String),
+    /// An install request without the deployer's token.
+    Unauthorized,
 }
 
 impl ApiError {
@@ -79,6 +81,14 @@ impl IntoResponse for ApiError {
                 Json(ErrorBody {
                     error: msg,
                     kind: "conflict".to_string(),
+                }),
+            )
+                .into_response(),
+            ApiError::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                Json(ErrorBody {
+                    error: "install routes need the deployer's token".to_string(),
+                    kind: "unauthorized".to_string(),
                 }),
             )
                 .into_response(),
