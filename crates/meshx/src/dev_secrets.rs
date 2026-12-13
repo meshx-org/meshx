@@ -257,8 +257,9 @@ mod tests {
                 ..params()
             },
         ];
-        for secret in refused {
-            assert!(secret.mint(dir.path()).is_err(), "{secret:?}");
+        // By index: params are never printed, even in a test.
+        for (case, params) in refused.iter().enumerate() {
+            assert!(params.mint(dir.path()).is_err(), "case {case} was accepted");
         }
     }
 
