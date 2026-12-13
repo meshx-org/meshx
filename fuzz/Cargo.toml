@@ -1,0 +1,41 @@
+[package]
+name = "meshx-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+libfuzzer-sys = "0.4.13"
+meshx = { path = ".." }
+prost = { version = "0.14", default-features = false, features = ["std"] }
+
+# A workspace of its own: fuzz targets build on nightly with sanitizers, and
+# libFuzzer stays out of the main workspace's lockfile and license checks.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "control_frames"
+path = "fuzz_targets/control_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_identity"
+path = "fuzz_targets/wire_identity.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "control_endpoint"
+path = "fuzz_targets/control_endpoint.rs"
+test = false
+doc = false
+bench = false
