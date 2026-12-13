@@ -177,6 +177,38 @@ data stays between sessions; `meshx config cleanup --dev-data` removes it.
 `meshx render` shows what the drivers make of your manifests without running
 anything; `--out-dir` writes it out, and `--driver` tries a driver of your own.
 
+### Overrides
+
+An overrides file is a partial manifest that `meshx dev` and `meshx render`
+merge into a manifest before using it, the way kustomize patches a resource.
+Use it to run a manifest locally without editing it: a local build instead of
+the published image, or a value an environment would otherwise supply.
+`meshx deploy` never applies overrides.
+
+A manifest's own overrides sit beside it (`meshx.yaml` takes
+`meshx.overrides.yaml`) and apply whenever the file exists, so you can keep
+the file out of version control. `--overrides <file>` applies another file to
+the app its `metadata.name` names; give it once per file. A manifest's own
+overrides apply first, then the given ones in order, and `meshx dev` reloads
+when any of them changes.
+
+```yaml
+# meshx.overrides.yaml, beside the manifest
+workloads:
+  server:
+    components:
+      - name: server
+        image: file://./target/wasm32-wasip2/release/server.wasm
+resources:
+  issuer:
+    params: { url: http://id.localhost:8080 }
+```
+
+The merge is JSON Merge Patch ([RFC 7396](https://www.rfc-editor.org/rfc/rfc7396)),
+what `kubectl patch --type merge` does: maps merge key by key, `null` removes
+a key, and any other value, a list included, replaces what was there. So an
+override of one component restates the workload's whole `components` list.
+
 ### Shell Completion
 
 #### Zsh

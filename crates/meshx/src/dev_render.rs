@@ -21,6 +21,7 @@ use crate::dev_files::Served;
 use crate::dev_utils::{DevSecret, DevWorkload, fetch_wasm_image, image_ref};
 use crate::driver::{DriverHost, Limits};
 use crate::manifest::ImageRef;
+use crate::overrides;
 use crate::render::pipeline::{Kind, Level, Rendered, deprovision_removed};
 use crate::render::spec::WorkloadSpec;
 use crate::render::{Drivers, Options, Package, State, render};
@@ -132,6 +133,8 @@ pub(crate) struct Applied {
 /// A `meshx dev` session's manifests, drivers and state.
 pub(crate) struct Session {
     manifests: Vec<PathBuf>,
+    /// Overrides files given on the command line.
+    overrides: Vec<PathBuf>,
     drivers: Drivers,
     options: Options,
     seed: String,
@@ -153,6 +156,7 @@ impl Session {
             .unwrap_or_default();
         Ok(Self {
             manifests,
+            overrides: Vec::new(),
             drivers,
             options: Options {
                 target: "local".into(),
@@ -165,20 +169,34 @@ impl Session {
         })
     }
 
-    pub(crate) fn manifests(&self) -> &[PathBuf] {
-        &self.manifests
+    /// Apply the overrides files at `paths` too, each to the app it names.
+    pub(crate) fn with_overrides(mut self, paths: Vec<PathBuf>) -> Self {
+        self.overrides = paths;
+        self
+    }
+
+    /// The files a render reads: the manifests, their own overrides whether
+    /// they exist yet or not, and the given overrides.
+    pub(crate) fn inputs(&self) -> Vec<PathBuf> {
+        let mut files = self.manifests.clone();
+        files.extend(self.manifests.iter().map(|m| overrides::sibling(m)));
+        files.extend(self.overrides.iter().cloned());
+        files
+    }
+
+    /// The files a render needs to exist: the manifests and given overrides.
+    pub(crate) fn required(&self) -> impl Iterator<Item = &PathBuf> {
+        self.manifests.iter().chain(&self.overrides)
     }
 
     /// Render the manifests as they are now and say what to run and serve.
     /// On an error nothing is kept, so the running session is left as is.
     pub(crate) async fn render(&mut self) -> anyhow::Result<Applied> {
-        let mut packages = Vec::new();
-        for path in &self.manifests {
-            packages.push(
-                Package::load(path)
-                    .await
-                    .with_context(|| format!("failed to read '{}'", path.display()))?,
-            );
+        let packages = Package::load_all(&self.manifests, &self.overrides).await?;
+        for package in &packages {
+            if !package.overrides.is_empty() {
+                info!(manifest = %package.path.display(), overrides = ?package.overrides, "applying overrides");
+            }
         }
         let rendered = render(&packages, &self.drivers, &self.options, &self.state).await?;
         for finding in &rendered.findings {

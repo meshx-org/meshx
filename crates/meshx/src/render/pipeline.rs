@@ -28,6 +28,7 @@ use super::spec::{
 use super::world::{ComponentWorld, component_world, interface_matches};
 use crate::driver::{Driver, DriverHost, types};
 use crate::manifest::{self, HostInterface, ImageRef, Manifest, Placeholder};
+use crate::overrides::{self, Overrides};
 
 /// The most times a `pending` subject is asked again.
 const MAX_PENDING_CALLS: usize = 30;
@@ -40,12 +41,52 @@ pub struct Package {
     /// volumes and the package's `assets/` are relative to it.
     pub base_dir: PathBuf,
     pub manifest: Manifest,
+    /// The overrides merged into the manifest, in the order applied.
+    pub overrides: Vec<PathBuf>,
 }
 
 impl Package {
-    /// Read and check the manifest at `path`.
+    /// Read and check the manifest at `path`, with its own overrides.
     pub async fn load(path: &Path) -> anyhow::Result<Self> {
-        let manifest = manifest::load(path).await?;
+        Self::load_with(path, &[]).await
+    }
+
+    /// Read the manifests at `paths` with their own overrides and the files
+    /// at `given`, each applied to the app it names.
+    pub async fn load_all(paths: &[PathBuf], given: &[PathBuf]) -> anyhow::Result<Vec<Self>> {
+        let mut overrides = Vec::new();
+        for path in given {
+            overrides.push(Overrides::load(path).await?);
+        }
+        let mut packages = Vec::new();
+        for path in paths {
+            packages.push(
+                Self::load_with(path, &overrides)
+                    .await
+                    .with_context(|| format!("failed to read '{}'", path.display()))?,
+            );
+        }
+        let apps: Vec<&str> = packages.iter().map(Package::name).collect();
+        overrides::check_targets(&overrides, &apps)?;
+        Ok(packages)
+    }
+
+    /// Read and check the manifest at `path`, with its own overrides and then
+    /// those of `given` that name its app.
+    pub async fn load_with(path: &Path, given: &[Overrides]) -> anyhow::Result<Self> {
+        let (document, applied) = overrides::load_document(path, given).await?;
+        let manifest = manifest::from_document(document).with_context(|| {
+            if applied.is_empty() {
+                format!("invalid manifest '{}'", path.display())
+            } else {
+                let files: Vec<String> = applied.iter().map(|p| p.display().to_string()).collect();
+                format!(
+                    "invalid manifest '{}' with the overrides {}",
+                    path.display(),
+                    files.join(", ")
+                )
+            }
+        })?;
         let absolute = std::path::absolute(path)
             .with_context(|| format!("failed to resolve '{}'", path.display()))?;
         let base_dir = absolute
@@ -56,6 +97,7 @@ impl Package {
             path: path.to_path_buf(),
             base_dir,
             manifest,
+            overrides: applied,
         })
     }
 
@@ -1814,6 +1856,67 @@ resources:
             err.to_string()
                 .contains("`mine` (`records`), `again` (`records`)"),
             "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn overrides_beside_a_manifest_and_given_ones_patch_it_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meshx.yaml");
+        std::fs::write(&path, MANIFEST).unwrap();
+        std::fs::write(
+            dir.path().join("meshx.overrides.yaml"),
+            "metadata: { label: Local shop }\n\
+             workloads:\n  server:\n    components:\n      \
+             - { name: server, image: file://target/server.wasm }\n",
+        )
+        .unwrap();
+        let given = dir.path().join("elsewhere.yaml");
+        std::fs::write(
+            &given,
+            "metadata: { name: shop, label: Given shop }\n\
+             resources: { token: null }\n\
+             workloads: { server: { components: [ { name: server, image: file://s.wasm } ] } }\n",
+        )
+        .unwrap();
+
+        let packages = Package::load_all(std::slice::from_ref(&path), std::slice::from_ref(&given))
+            .await
+            .unwrap();
+        let package = &packages[0];
+        assert_eq!(
+            package.overrides,
+            vec![dir.path().join("meshx.overrides.yaml"), given.clone()]
+        );
+        let manifest = &package.manifest;
+        // Given overrides apply last.
+        assert_eq!(manifest.metadata.extra["label"], "Given shop");
+        assert!(!manifest.resources.contains_key("token"));
+        let server = manifest.workloads["server"].components.as_ref().unwrap();
+        assert_eq!(server[0].image.to_string(), "file://s.wasm");
+        // A list is replaced whole: the environment went with the old item.
+        assert!(server[0].local_resources.environment.is_empty());
+
+        // Overrides that leave the manifest invalid say so, naming the files.
+        std::fs::write(
+            dir.path().join("meshx.overrides.yaml"),
+            "workloads: { server: { hostInterfaces: [ !ref nowhere ] } }\n",
+        )
+        .unwrap();
+        let err = Package::load_all(std::slice::from_ref(&path), &[])
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("with the overrides"), "{err:#}");
+
+        // Given overrides for an app no manifest declares are refused.
+        std::fs::write(&given, "metadata: { name: mail }\n").unwrap();
+        std::fs::remove_file(dir.path().join("meshx.overrides.yaml")).unwrap();
+        let err = Package::load_all(std::slice::from_ref(&path), &[given])
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("none of the manifests"),
+            "{err:#}"
         );
     }
 }
