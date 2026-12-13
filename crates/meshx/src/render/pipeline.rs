@@ -1505,6 +1505,29 @@ resources:
         Drivers::load(&host, &[]).await
     }
 
+    // `localhost:8000@evil.example` is evil.example, whatever it starts with.
+    #[tokio::test]
+    async fn an_origin_with_userinfo_gets_no_session() -> anyhow::Result<()> {
+        let manifest = MANIFEST.replace(
+            r#"params: { url: "${resources.api.url}/" }"#,
+            r#"params: { url: "http://localhost:8000@evil.example/" }"#,
+        );
+        let (_dir, package) = setup(&manifest).await?;
+        let rendered = render(&[package], &drivers().await?, &options(), &State::default()).await?;
+        let ui = rendered
+            .subjects
+            .iter()
+            .find(|s| s.uid == "shop/workloads/ui")
+            .unwrap();
+        let entry: Value = ui.artifacts[1].json()?;
+        assert_eq!(
+            entry["endpoints"][0]["origin"],
+            "http://localhost:8000@evil.example"
+        );
+        assert_eq!(entry["endpoints"][0]["auth"], "none");
+        Ok(())
+    }
+
     #[tokio::test]
     async fn renders_resources_then_workloads_with_their_bindings() -> anyhow::Result<()> {
         let (_dir, package) = setup(MANIFEST).await?;

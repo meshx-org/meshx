@@ -189,10 +189,17 @@ fn endpoints(workload: &WorkloadRequest) -> Vec<Value> {
 }
 
 /// Whether `origin` is served on this machine: `localhost`, a name under it,
-/// or a loopback address.
+/// or a loopback address. An origin with userinfo (`user@host`) never is:
+/// `http://localhost@evil.example` is evil.example to every URL parser.
 fn first_party(origin: &str) -> bool {
     let rest = origin.split_once("://").map_or(origin, |(_, r)| r);
-    let authority = rest.split('/').next().unwrap_or_default();
+    let authority = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
     let host = match authority.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or_default(),
         None => authority.split(':').next().unwrap_or_default(),
