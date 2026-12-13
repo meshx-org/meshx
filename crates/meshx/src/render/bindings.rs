@@ -137,38 +137,45 @@ fn resolve_inner(
         };
         let config = binding.config.clone().unwrap_or_default();
         let serve = serves.get(&binding.resource).cloned().unwrap_or_default();
+        // Unlabeled items the resource's driver serves.
+        let served: Vec<usize> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, (direction, item))| {
+                let patterns = match direction {
+                    Direction::Imported => &serve.provides,
+                    Direction::Exported => &serve.accepts_exports,
+                };
+                let unlabeled_or_named = item
+                    .label
+                    .as_deref()
+                    .is_none_or(|label| label == binding.resource);
+                unlabeled_or_named
+                    && patterns
+                        .iter()
+                        .any(|p| interface_matches(p, &item.interface))
+            })
+            .map(|(i, _)| i)
+            .collect();
         let matched: Vec<usize> = match &binding.name {
-            Some(label) => items
-                .iter()
-                .enumerate()
-                .filter(|(_, (_, item))| item.label.as_deref() == Some(label))
-                .map(|(i, _)| i)
-                .collect(),
-            None => items
-                .iter()
-                .enumerate()
-                .filter(|(_, (direction, item))| {
-                    let patterns = match direction {
-                        Direction::Imported => &serve.provides,
-                        Direction::Exported => &serve.accepts_exports,
-                    };
-                    let unlabeled_or_named = item
-                        .label
-                        .as_deref()
-                        .is_none_or(|label| label == binding.resource);
-                    unlabeled_or_named
-                        && patterns
-                            .iter()
-                            .any(|p| interface_matches(p, &item.interface))
-                })
-                .map(|(i, _)| i)
-                .collect(),
+            Some(label) => {
+                let labeled: Vec<usize> = items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, item))| item.label.as_deref() == Some(label))
+                    .map(|(i, _)| i)
+                    .collect();
+                // With no item labeled so, `name` is the name an unlabeled
+                // import opens, as in `get-container("mail")`.
+                if labeled.is_empty() { served } else { labeled }
+            }
+            None => served,
         };
         if matched.is_empty() {
             match &binding.name {
                 Some(label) => bail!(
                     "`ref: {}` names `{label}`, but no component imports or exports anything \
-                     labeled `{label}`",
+                     labeled `{label}`, or anything unlabeled that its driver serves",
                     binding.resource
                 ),
                 // A UI's capabilities are its shell's to decide, so a `!ref`
@@ -363,11 +370,34 @@ mod tests {
         let w = workload(&format!(
             "{COMPONENT}    hostInterfaces: [ {{ ref: orders, name: archive }} ]"
         ));
-        let error = resolve("web", &w, &[world()], &serves(), &["*".into()]).unwrap_err();
+        let error = resolve(
+            "web",
+            &w,
+            &[ComponentWorld::default()],
+            &serves(),
+            &["*".into()],
+        )
+        .unwrap_err();
         assert!(
             format!("{error:#}").contains("anything labeled `archive`"),
             "{error:#}"
         );
+    }
+
+    #[test]
+    fn a_name_no_label_carries_is_what_an_unlabeled_import_opens() -> anyhow::Result<()> {
+        let w = workload(&format!(
+            "{COMPONENT}    hostInterfaces: [ {{ ref: sessions, name: carts }} ]"
+        ));
+        let resolution = resolve("web", &w, &[world()], &serves(), &["wasi:logging/*".into()])?;
+        let sessions = resolution
+            .bound
+            .iter()
+            .find(|b| b.resource == "sessions")
+            .expect("sessions is bound");
+        assert_eq!(sessions.label, "carts");
+        assert_eq!(sessions.interfaces, ["wasi:keyvalue/store@0.2.0-draft"]);
+        Ok(())
     }
 
     #[test]
