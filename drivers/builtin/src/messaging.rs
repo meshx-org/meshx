@@ -1,6 +1,8 @@
-//! `messaging` (at most once): `wasmcloud:messaging`. For `local`, in memory
-//! on `meshx dev`'s host; for `compose`, through a NATS container. A
-//! handler's subjects are its binding's config.
+//! `messaging` (at most once per workload): `wasmcloud:messaging`. For
+//! `local`, in memory on `meshx dev`'s host, where a message reaches the
+//! handlers of the workload that sent it; for `compose`, through a NATS
+//! container, across workloads. A handler's subjects are its binding's
+//! config.
 
 use common::*;
 use serde_json::json;
@@ -32,7 +34,6 @@ impl Messaging {
     pub async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
         let target = target(&request.context)?;
         let resource = resource(&request)?;
-        let backend = backend(target);
         let artifacts = match target {
             Target::Local => vec![],
             Target::Compose => vec![compose_artifact(NATS, &nats())],
@@ -41,26 +42,18 @@ impl Messaging {
             .consumers
             .iter()
             .map(|c| match c.direction {
-                Direction::Imported => binding(
-                    c,
-                    "wasmcloud:messaging",
-                    &["consumer", "types"],
-                    Some(c.label.clone()),
-                    backend.clone(),
-                ),
+                Direction::Imported => binding(c, PACKAGE, &["consumer", "types"], None, vec![]),
                 Direction::Exported => {
                     let subjects: Vec<String> = config(c)
                         .get("subjects")
                         .and_then(|s| serde_json::from_value(s.clone()).ok())
                         .unwrap_or_default();
-                    let mut config = backend.clone();
-                    config.push(("subscriptions".into(), subjects.join(",")));
                     binding(
                         c,
-                        "wasmcloud:messaging",
+                        PACKAGE,
                         &["handler", "types"],
-                        Some(c.label.clone()),
-                        config,
+                        None,
+                        handler_config(&subjects),
                     )
                 }
             })
@@ -73,15 +66,15 @@ impl Messaging {
     }
 }
 
-/// The binding config that picks wash-runtime's messaging backend. For
-/// `nats`, the server is the host's to set (`meshx run` sets this project's
-/// NATS service): wash-runtime refuses a binding that names its own.
-fn backend(target: Target) -> Vec<(String, String)> {
-    let backend = match target {
-        Target::Local => "in-memory",
-        Target::Compose => "nats",
-    };
-    vec![("backend".into(), backend.into())]
+/// The package bound. Its bindings are unnamed: wash-runtime serves a
+/// handler's subscriptions only through its plain messaging plugin, which
+/// takes one unnamed entry, so a workload binds one `messaging` resource. The
+/// host picks the backend; a binding can't name its server.
+const PACKAGE: &str = "wasmcloud:messaging";
+
+/// A handler binding's config: the subjects it subscribes to.
+fn handler_config(subjects: &[String]) -> Vec<(String, String)> {
+    vec![("subscriptions".into(), subjects.join(","))]
 }
 
 /// The NATS service's name in the Compose project.
@@ -110,11 +103,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compose_picks_nats_and_leaves_its_server_to_the_host() {
-        // wash-runtime refuses a binding that sets `url` or `servers`.
-        assert_eq!(
-            backend(Target::Compose),
-            [("backend".into(), "nats".into())]
-        );
+    fn a_handler_subscribes_to_its_subjects_and_names_no_backend() {
+        let config = handler_config(&["orders.*".into(), "jobs".into()]);
+        assert_eq!(config, [("subscriptions".into(), "orders.*,jobs".into())]);
     }
 }

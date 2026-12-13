@@ -391,7 +391,7 @@ pub(crate) struct RuntimeOptions {
     /// Where the app catalog keeps its data, under `project`.
     pub data_dir: PathBuf,
     pub project: String,
-    /// The NATS server for `nats` messaging bindings, if there is one.
+    /// Serve `wasmcloud:messaging` through this NATS server, not in memory.
     pub nats_url: Option<String>,
 }
 

@@ -17,13 +17,14 @@ use wash_runtime::host::Host;
 use wash_runtime::host::http::{Ingress, IngressPeer, TlsConfig};
 use wash_runtime::observability::{MeterKind, Meters};
 use wash_runtime::plugin::{
-    PluginBindingSet, PluginBindings,
     wasi_blobstore::FilesystemBlobstore,
     wasi_config::DynamicConfig,
     wasi_keyvalue::{FilesystemKeyValue, InMemoryKeyValue},
     wasi_logging::TracingLogger,
     wasi_otel::WasiOtel,
+    wasmcloud_messaging::{InMemoryMessaging, NatsMessaging},
 };
+use wash_runtime::washlet::{NatsConnectionOptions, connect_nats};
 
 use crate::dev_router::DevRouter;
 
@@ -54,9 +55,8 @@ pub(crate) struct HostOptions {
     pub wasi_otel: bool,
     /// What to measure about guests (`--meters`).
     pub meters: MeterKind,
-    /// The NATS server `wasmcloud:messaging` bindings with the `nats`
-    /// backend use. Only the operator sets it: wash-runtime refuses a
-    /// binding that names its own server.
+    /// Serve `wasmcloud:messaging` through this NATS server; none keeps
+    /// messages in memory, within each workload.
     pub nats_url: Option<String>,
 }
 
@@ -174,11 +174,20 @@ pub(crate) async fn start(options: HostOptions) -> anyhow::Result<RunningHost> {
     // picks its backend from its own config (`backend`, `url`, ...).
     // wash-runtime only serves these when the embedder registers them.
     host_builder = host_builder.with_multiplexed_plugins()?;
-    if let Some(url) = &options.nats_url {
-        host_builder = host_builder.with_plugin_bindings(PluginBindings::new().with_plugin(
-            PluginBindingSet::new("wasmcloud-messaging-multiplexed").with_default("url", url),
-        ));
-    }
+    // Plain `wasmcloud:messaging`, both sides: publishing and requesting, and
+    // the `handler` export's subscriptions, which only these plugins serve.
+    host_builder = match &options.nats_url {
+        Some(url) => {
+            let mut connect = NatsConnectionOptions::default();
+            connect.connect_retry = Some(std::time::Duration::from_secs(30));
+            let client = connect_nats(url.as_str(), connect)
+                .await
+                .with_context(|| format!("failed to connect to NATS at {url}"))?;
+            info!(url, "wasmcloud:messaging through NATS");
+            host_builder.with_plugin(Arc::new(NatsMessaging::new(Arc::new(client))))?
+        }
+        None => host_builder.with_plugin(Arc::new(InMemoryMessaging::new()))?,
+    };
     debug!("host plugins registered");
 
     let host = host_builder.build()?.start().await?;

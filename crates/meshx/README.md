@@ -161,12 +161,14 @@ serves these types for the `local` target that `meshx dev` runs (and for
 | `http-client`   | resource | outgoing `wasi:http`; outputs the `url` it is given             |
 | `records`       | resource | `meshx:query`, a SQLite database per resource                   |
 | `blobstore`     | resource | `wasi:blobstore`, a directory per resource                      |
-| `messaging`     | resource | `wasmcloud:messaging`, in memory                                |
+| `messaging`     | resource | `wasmcloud:messaging` in memory, within a workload              |
 | `intents`       | resource | installs the routes of the apps that bind it in the app catalog |
 | `egress-secret` | resource | a placeholder; the host sends the value only to `destinations`  |
 
 A workload without `type` gets the one type that accepts what its components
-export. `schedule` has no local driver yet. A driver given with `--driver`
+export. A workload binds at most one `messaging` resource: it can publish and
+request through it, and a handler subscribes to the `subjects` in the binding's
+`config`. `schedule` has no local driver yet. A driver given with `--driver`
 replaces the built-in one for the types it serves, and only those.
 
 `meshx dev` runs an app catalog, the same app registry component a platform
@@ -195,7 +197,7 @@ ports 8080 and 8081), and a service per backend the render needs:
 | Type        | In the Compose project                                               |
 | ----------- | -------------------------------------------------------------------- |
 | `records`   | a schema per resource in one `postgres` service, kept in a volume    |
-| `messaging` | a `nats` service                                                     |
+| `messaging` | a `nats` service, across workloads                                   |
 | `blobstore` | a directory per resource in the `meshx` service's data volume        |
 | the rest    | as for `local`, in the `meshx` service                               |
 

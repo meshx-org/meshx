@@ -54,7 +54,8 @@ const DATA_VOLUME: &str = "meshx-data";
 pub const HTTP_PORT: u16 = 8080;
 pub const FILES_PORT: u16 = 8081;
 /// The NATS server of the project, which the built-in driver's `messaging`
-/// adds. `meshx run` hands it to the host: a binding can't name its server.
+/// adds. `meshx run` serves `wasmcloud:messaging` through it: a binding
+/// can't name its own server.
 pub const NATS_URL: &str = "nats://nats:4222";
 /// The service that runs the render. Drivers can't name a service this.
 const MESHX: &str = "meshx";
