@@ -144,6 +144,7 @@ async fn returns_the_drivers_own_errors_as_answers() -> anyhow::Result<()> {
             components: vec![],
             service: None,
             files: None,
+            uses: vec![],
         }),
         ..provision("{}")
     };

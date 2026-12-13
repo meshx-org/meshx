@@ -1,7 +1,9 @@
 //! `http-client`: something a workload calls over HTTP, at `params.url`.
 //!
 //! Locally the host serves `wasi:http` to every workload, so there is nothing
-//! to bind; the driver passes the URL on as its output.
+//! to bind; the driver passes the URL on as its output. A binding may narrow
+//! what an app reaches with `paths` and `methods`, which the app's catalog
+//! entry carries to the shell.
 
 use common::*;
 use serde::Deserialize;
@@ -31,6 +33,17 @@ impl Guest for HttpClient {
                 "additionalProperties": false,
             })
             .to_string(),
+            binding_config_schema: Some(
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "paths": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                        "methods": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                    },
+                    "additionalProperties": false,
+                })
+                .to_string(),
+            ),
             outputs: vec!["url".into()],
             ..capabilities()
         }

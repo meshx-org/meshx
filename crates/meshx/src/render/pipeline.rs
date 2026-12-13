@@ -760,6 +760,39 @@ pub async fn render(
         let spec = workload_spec(package, &plan, workload, host_interfaces, &resolve)
             .with_context(|| format!("workload `{subject}`"))?;
         let assets = package.base_dir.join("assets");
+        let mut uses = Vec::new();
+        for instance in &instances {
+            for c in instance
+                .consumers
+                .iter()
+                .filter(|c| c.package == plan.package && c.workload == plan.name)
+            {
+                let config = resolve_value(
+                    &Value::Object(c.config.clone()),
+                    c.package,
+                    &instances,
+                    &by_name,
+                )?;
+                uses.push(types::UsedResource {
+                    name: c.name.clone(),
+                    type_: instance.resource_type.clone(),
+                    label: c.label.clone(),
+                    direction: match c.direction {
+                        Direction::Imported => types::Direction::Imported,
+                        Direction::Exported => types::Direction::Exported,
+                    },
+                    config: config.to_string(),
+                    outputs: instance
+                        .outputs
+                        .iter()
+                        .map(|(name, value)| types::Output {
+                            name: name.clone(),
+                            value: value.clone(),
+                        })
+                        .collect(),
+                });
+            }
+        }
         let request = types::ProvisionRequest {
             subject: types::Subject::Workload(types::WorkloadRequest {
                 declaration: types::WorkloadDeclaration {
@@ -776,6 +809,7 @@ pub async fn render(
                 files: assets
                     .is_dir()
                     .then(|| format!("file://{}", assets.display())),
+                uses,
             }),
             context: context.clone(),
             inputs: entry.inputs(options),
@@ -1380,6 +1414,7 @@ mod tests {
 
         package wasi:http@0.2.0 {
             interface incoming-handler { handle: func(path: string) -> string; }
+            interface outgoing-handler { fetch: func(url: string) -> string; }
         }
         package wasi:logging@0.1.0-draft {
             interface logging { log: func(message: string); }
@@ -1395,6 +1430,7 @@ mod tests {
         }
         world ui {
             import example:shell/dom@0.1.0;
+            import wasi:http/outgoing-handler@0.2.0;
             export example:shell/app-component@0.1.0;
         }
     "#;
@@ -1430,8 +1466,11 @@ workloads:
         name: app-component
         config:
           filters: [ { action: VIEW, uri: "meshx://shop", categories: [launcher] } ]
+      - ref: backend
+        config: { paths: ["/v1/"] }
 resources:
   api: { type: http-server }
+  backend: { type: http-client, params: { url: "${resources.api.url}/" } }
   links: { type: intents }
   token:
     type: egress-secret
@@ -1472,7 +1511,10 @@ resources:
         let rendered = render(&[package], &drivers().await?, &options(), &State::default()).await?;
 
         let order: Vec<&str> = rendered.subjects.iter().map(|s| s.uid.as_str()).collect();
-        assert_eq!(order[3..], ["shop/workloads/server", "shop/workloads/ui"]);
+        // `backend` reads `api`'s output, so it comes after it.
+        let at = |uid: &str| order.iter().position(|u| *u == uid).unwrap();
+        assert!(at("shop/api") < at("shop/backend"));
+        assert_eq!(order[4..], ["shop/workloads/server", "shop/workloads/ui"]);
         let api = rendered
             .subjects
             .iter()
@@ -1480,7 +1522,7 @@ resources:
             .unwrap();
         assert_eq!(api.outputs["url"], "http://shop.localhost:8000");
 
-        let server = &rendered.subjects[3];
+        let server = &rendered.subjects[4];
         assert_eq!(server.artifacts.len(), 1);
         assert_eq!(server.artifacts[0].kind, "wash-workload");
         let spec: WorkloadSpec = server.artifacts[0].json()?;
@@ -1492,14 +1534,33 @@ resources:
         assert_eq!(spec.host_interfaces[0].config["host"], "shop.localhost");
         assert!(spec.components[0].digest.starts_with("sha256:"));
 
-        let ui = &rendered.subjects[4];
+        let ui = rendered
+            .subjects
+            .iter()
+            .find(|s| s.uid == "shop/workloads/ui")
+            .unwrap();
         let kinds: Vec<&str> = ui.artifacts.iter().map(|a| a.kind.as_str()).collect();
-        assert_eq!(kinds, ["served-image", "served-content"]);
+        assert_eq!(kinds, ["served-image", "catalog-entry"]);
         let entry: Value = ui.artifacts[1].json()?;
-        assert_eq!(entry["label"], "Shop");
         assert_eq!(
-            entry["components"][0]["imports"][0],
-            "example:shell/dom@0.1.0"
+            entry["app"],
+            json!({"name": "shop", "label": "Shop", "accent": "rose", "icon": {"type": "icon", "value": "app-window"}})
+        );
+        assert_eq!(entry["handler"]["kind"], "activity");
+        assert_eq!(
+            entry["handler"]["renderer"]["ref"],
+            "http://localhost:8001/apps/shop/ui/ui.wasm"
+        );
+        assert_eq!(entry["imports"][0]["interface"], "example:shell/dom@0.1.0");
+        // The workload's http-client, which `meshx dev` serves: first-party.
+        assert_eq!(
+            entry["endpoints"],
+            json!([{
+                "endpoint": "backend",
+                "origin": "http://shop.localhost:8000",
+                "auth": "session",
+                "paths": ["/v1/"],
+            }])
         );
 
         let links = rendered
@@ -1507,9 +1568,12 @@ resources:
             .iter()
             .find(|s| s.uid == "shop/links")
             .unwrap();
+        assert_eq!(links.artifacts[0].kind, "intent-routes");
+        assert_eq!(links.artifacts[0].name, "shop/ui/app-component");
         let routes: Value = links.artifacts[0].json()?;
-        assert_eq!(routes["handlers"][0]["export"], "app-component");
-        assert_eq!(routes["handlers"][0]["filters"][0]["uri"], "meshx://shop");
+        assert_eq!(routes["app"], "shop");
+        assert_eq!(routes["export"], "app-component");
+        assert_eq!(routes["filters"][0]["uri"], "meshx://shop");
 
         // The placeholder is the same on the next render.
         let (_dir2, again) = setup(MANIFEST).await?;
@@ -1548,7 +1612,7 @@ resources:
     async fn refuses_a_type_no_driver_renders() -> anyhow::Result<()> {
         let manifest = MANIFEST.replace(
             "links: { type: intents }",
-            "links: { type: intents }\n  orders: { type: records }",
+            "links: { type: intents }\n  nightly: { type: schedule }",
         );
         let (_dir, package) = setup(&manifest).await?;
         let error = render(&[package], &drivers().await?, &options(), &State::default())
@@ -1556,7 +1620,7 @@ resources:
             .unwrap_err();
         let message = format!("{error:#}");
         assert!(
-            message.contains("no driver renders `records` resources for target `local`"),
+            message.contains("no driver renders `schedule` resources for target `local`"),
             "{message}"
         );
         Ok(())
@@ -1603,8 +1667,8 @@ resources:
             .collect();
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].applications, ["shop", "other"]);
-        let routes: Value = links[0].artifacts[0].json()?;
-        assert_eq!(routes["handlers"].as_array().unwrap().len(), 2);
+        let routes: Vec<&str> = links[0].artifacts.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(routes, ["shop/ui/app-component", "other/ui/app-component"]);
         Ok(())
     }
 }

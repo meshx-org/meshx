@@ -154,16 +154,23 @@ meshx has drivers built in:
 | Type            | Kind     | Locally                                                         |
 | --------------- | -------- | --------------------------------------------------------------- |
 | `service`       | workload | runs on the dev host                                            |
-| `app`           | workload | served for a shell: components, files and a catalog entry       |
+| `app`           | workload | served for a shell, and installed in the app catalog            |
 | `http-server`   | resource | `wasi:http` ingress at `<app>.localhost`; outputs `url`, `host` |
 | `http-client`   | resource | outgoing `wasi:http`; outputs the `url` it is given             |
+| `records`       | resource | `meshx:query`, a SQLite database per resource                   |
 | `blobstore`     | resource | `wasi:blobstore`, a directory per resource                      |
 | `messaging`     | resource | `wasmcloud:messaging`, in memory                                |
-| `intents`       | resource | serves the routes of the apps that bind it                      |
+| `intents`       | resource | installs the routes of the apps that bind it in the app catalog |
 | `egress-secret` | resource | a placeholder; the host sends the value only to `destinations`  |
 
 A workload without `type` gets the driver that accepts what its components
-export. `records` and `schedule` have no local driver yet.
+export. `schedule` has no local driver yet.
+
+`meshx dev` runs an app catalog, the same app registry component a platform
+runs, at `http://registry.localhost:<port>` on its address; point a shell's
+registry URL there. It holds the apps of the session's manifests, their
+handlers, intent filters and files, and is rebuilt each session. `records`
+data stays between sessions; `meshx config cleanup --dev-data` removes it.
 
 `meshx render` shows what the drivers make of your manifests without running
 anything; `--out-dir` writes it out, and `--driver` tries a driver of your own.

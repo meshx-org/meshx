@@ -1,6 +1,9 @@
+use crate::dev_catalog::{self, Installer};
 use crate::dev_files::Files;
 use crate::dev_host::{self, HostOptions, RunningHost, TlsPaths};
-use crate::dev_render::{Applied, LocalInputs, Session, load_seed, state_path};
+use crate::dev_render::{
+    Applied, DEV_RECORDS_DIR, LocalInputs, Session, load_seed, project_key, state_path,
+};
 use crate::dev_router::DevRouter;
 use crate::dev_utils::{DevWorkload, WorkloadKey, workload_start};
 use crate::{
@@ -44,8 +47,8 @@ pub struct DevCommand {
     #[clap(long = "address")]
     pub address: Option<String>,
 
-    /// The address on which apps' components, files and catalog entries are
-    /// served. Defaults to the HTTP address's next port.
+    /// The address on which apps' components and files are served. Defaults
+    /// to the HTTP address's next port.
     #[clap(long = "files-address")]
     pub files_address: Option<String>,
 
@@ -264,16 +267,26 @@ impl CliCommand for DevCommand {
         let files = Files::default();
         let files_socket = files.listen(files_socket).await?;
         let state_path = state_path(&ctx.data_dir(), project_dir);
+        let project = project_key(project_dir);
         let inputs = LocalInputs {
             http: http_socket,
             tls: protocol == "https",
             files: files_socket,
             blobstore_root,
+            records_root: ctx.data_dir().join(DEV_RECORDS_DIR).join(&project),
             seed: load_seed(&state_path),
         };
+
+        // The app catalog runs before any app is rendered into it.
+        let registry = dev_catalog::workload(&ctx.data_dir(), &project)?;
+        let registry_id = workload_start(host.as_ref(), &router, registry)
+            .await
+            .context("failed to start the app registry")?;
+        let mut catalog = Installer::new(http_socket, inputs.tls)?;
+
         let mut session = Session::new(manifest_paths.clone(), &inputs, state_path).await?;
         match session.render().await {
-            Ok(applied) => apply(&host, &router, &files, &mut running, applied).await,
+            Ok(applied) => apply(&host, &router, &files, &mut catalog, &mut running, applied).await,
             Err(e) => error!("failed to render the manifests: {e:#}"),
         }
 
@@ -297,6 +310,7 @@ impl CliCommand for DevCommand {
         info!("development session started successfully");
         info!(address = %format!("{protocol}://{http_addr}"), "listening for HTTP requests");
         info!(address = %format!("http://{files_socket}"), "serving app components and files");
+        info!(address = %catalog.url(), "serving the app catalog");
         info!("watching the manifests for changes (Ctrl+C or SIGTERM to stop)...");
 
         loop {
@@ -324,7 +338,7 @@ impl CliCommand for DevCommand {
                             }
                             info!("manifest changed, reloading");
                             match session.render().await {
-                                Ok(applied) => apply(&host, &router, &files, &mut running, applied).await,
+                                Ok(applied) => apply(&host, &router, &files, &mut catalog, &mut running, applied).await,
                                 Err(e) => error!("failed to render the manifests: {e:#}"),
                             }
                         }
@@ -335,6 +349,7 @@ impl CliCommand for DevCommand {
         }
 
         stop_all(&host, &router, &mut running).await;
+        stop(host.as_ref(), &registry_id).await;
 
         Ok(CommandOutput::ok(
             "Development command executed successfully".to_string(),
@@ -343,17 +358,19 @@ impl CliCommand for DevCommand {
     }
 }
 
-/// Run and serve what a render asked for.
+/// Run, serve and catalog what a render asked for.
 async fn apply(
     host: &impl HostApi,
     router: &DevRouter,
     files: &Files,
+    catalog: &mut Installer,
     running: &mut HashMap<WorkloadKey, RunningWorkload>,
     applied: Applied,
 ) {
     debug!("rendered {:?}", applied);
     files.set(applied.served);
     reconcile(host, router, running, applied.workloads).await;
+    catalog.apply(&applied.catalog).await;
 }
 
 /// Stop every workload this session started and drop their secrets.

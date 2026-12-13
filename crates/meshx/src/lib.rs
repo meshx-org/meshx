@@ -6,6 +6,7 @@ pub const CARGO_PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Command line interface implementations for meshx
 pub mod cli;
 pub mod config;
+pub(crate) mod dev_catalog;
 pub(crate) mod dev_files;
 pub(crate) mod dev_host;
 pub(crate) mod dev_render;

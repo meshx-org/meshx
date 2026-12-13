@@ -199,6 +199,27 @@ interface types {
     /// developer's machine. A driver does not read the files; it refers to
     /// them in its result, for example in a `served-files` artifact.
     files: option<string>,
+    /// The resources that the workload binds, with their outputs, so that a
+    /// driver can describe what the workload reaches, such as the origins of
+    /// its `http-client` resources.
+    uses: list<used-resource>,
+  }
+
+  /// A resource that a workload binds, as its workload driver sees it.
+  record used-resource {
+    /// The name under which the manifest declares the resource.
+    name: string,
+    /// The resource's type, such as `http-client`.
+    %type: string,
+    /// The import or export label that the resource is bound to.
+    label: string,
+    /// Whether the workload imports or exports the bound interface.
+    direction: direction,
+    /// The `config` of the manifest's binding, with placeholders resolved,
+    /// as in `consumer.config`.
+    config: json,
+    /// The resource's outputs.
+    outputs: list<output>,
   }
 
   /// Something that a driver shares between the subjects it provisions in
@@ -386,6 +407,15 @@ interface types {
   ///   the component's bytes, which `component-info.image` locates, at `at`.
   /// - `served-content`: `content` itself is served at the URL path `name`,
   ///   with `media-type` as its content type.
+  /// - `catalog-entry`: `content` is JSON of the form
+  ///   `{"app": {...}, "handler": {...}, "imports": [...], "endpoints": [...]}`:
+  ///   one handler of an app, for the target to install in its app catalog.
+  ///   It is the body of the app registry's
+  ///   `PUT /v1/install/apps/{app}/handlers/{workload}`.
+  /// - `intent-routes`: `content` is JSON of the form
+  ///   `{"app": <application>, "workload": <workload>, "export": <label>,
+  ///   "filters": [...]}`: the intents that one export of a workload
+  ///   handles, for the target to install in its app catalog.
   /// - `wash-workload`: `content` is a workload as JSON, in the form of
   ///   `workload-request.spec`, for the target to run on a wasmCloud host.
   /// - `egress-secret`: `content` is the resource's params as JSON, with

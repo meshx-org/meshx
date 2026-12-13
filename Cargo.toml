@@ -44,6 +44,7 @@ maintenance = {status = "actively-developed"}
 [dependencies]
 anyhow = {workspace = true}
 async-trait = {workspace = true}
+base64 = {workspace = true, features = ["std"]}
 fiber-authz-cedar = {workspace = true}
 clap = {workspace = true, features = ["derive", "env", "help", "color", "suggestions", "wrap_help", "cargo", "string"]}
 clap-markdown = {workspace = true}
@@ -104,6 +105,7 @@ wit-component = {workspace = true}
 wit-parser = {workspace = true, features = ["std"]}
 # Checks params, metadata and binding config against the schemas drivers declare.
 jsonschema = {workspace = true}
+meshx-query-store = {path = "crates/meshx-query-store"}
 
 # Locking the WIT package cache
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -133,6 +135,7 @@ wit-component = {workspace = true, features = ["dummy-module"]}
 [workspace.dependencies]
 anyhow = {version = "1", default-features = false}
 async-trait = {version = "0.1", default-features = false}
+base64 = {version = "0.22", default-features = false}
 clap = {version = "4.5", default-features = false, features = ["std", "derive", "env", "help", "color", "suggestions", "wrap_help", "cargo", "string"]}
 clap-markdown = {version = "0.1", default-features = false}
 clap_complete = {version = "4.5", default-features = false}

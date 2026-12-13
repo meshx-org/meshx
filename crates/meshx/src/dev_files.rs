@@ -1,6 +1,6 @@
 //! What `meshx dev` serves besides workloads: the `served-image`,
 //! `served-files` and `served-content` artifacts of a render, on a listener
-//! of their own. A shell reads its catalog and components from here.
+//! of their own. A shell loads an app's components and files from here.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -182,12 +182,12 @@ mod tests {
             content: Arc::new(b"{}".to_vec()),
         };
         files.set(BTreeMap::from([
-            ("/catalog/shop/ui.json".into(), content.clone()),
+            ("/apps/shop/notes.json".into(), content.clone()),
             ("/apps/shop/files/".into(), Served::Dir("/a".into())),
             ("/apps/shop/files/icons/".into(), Served::Dir("/b".into())),
         ]));
         assert_eq!(
-            files.lookup("/catalog/shop/ui.json"),
+            files.lookup("/apps/shop/notes.json"),
             Some((content, String::new()))
         );
         assert_eq!(
@@ -198,7 +198,7 @@ mod tests {
             files.lookup("/apps/shop/files/index.html"),
             Some((Served::Dir("/a".into()), "index.html".into()))
         );
-        assert_eq!(files.lookup("/catalog/other.json"), None);
+        assert_eq!(files.lookup("/apps/other.json"), None);
     }
 
     #[test]
@@ -227,7 +227,7 @@ mod tests {
     async fn serves_over_http_with_cors() {
         let files = Files::default();
         files.set(BTreeMap::from([(
-            "/catalog/shop/ui.json".into(),
+            "/apps/shop/notes.json".into(),
             Served::Content {
                 media_type: "application/json".into(),
                 content: Arc::new(br#"{"label":"Shop"}"#.to_vec()),
@@ -246,7 +246,7 @@ mod tests {
                 .unwrap()
         };
         let response = sender
-            .send_request(get("/catalog/shop/ui.json"))
+            .send_request(get("/apps/shop/notes.json"))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);

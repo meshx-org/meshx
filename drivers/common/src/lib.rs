@@ -24,10 +24,12 @@ pub struct Inputs {
     pub address: Option<String>,
     /// `http` or `https`.
     pub scheme: Option<String>,
-    /// Where `meshx dev` serves files, images and catalog entries, as a URL.
+    /// Where `meshx dev` serves components and files, as a URL.
     pub files_url: Option<String>,
     /// The directory `meshx dev` keeps blobs in.
     pub blobstore_root: Option<String>,
+    /// The directory `meshx dev` keeps `records` databases in.
+    pub records_root: Option<String>,
     /// A random value `meshx dev` keeps for the environment, so placeholders
     /// are unguessable but stable.
     pub seed: Option<String>,
@@ -42,6 +44,7 @@ pub fn inputs_schema() -> String {
             "scheme": {"enum": ["http", "https"]},
             "filesUrl": {"type": "string"},
             "blobstoreRoot": {"type": "string"},
+            "recordsRoot": {"type": "string"},
             "seed": {"type": "string"},
         },
     })

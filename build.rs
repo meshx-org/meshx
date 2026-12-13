@@ -26,6 +26,7 @@ const DRIVERS: &[&str] = &[
     "blobstore",
     "messaging",
     "egress-secret",
+    "records",
 ];
 
 /// The components under `components/`, by package name.

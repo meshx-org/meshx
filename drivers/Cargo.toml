@@ -12,6 +12,7 @@ members = [
   "blobstore",
   "messaging",
   "egress-secret",
+  "records",
 ]
 resolver = "3"
 

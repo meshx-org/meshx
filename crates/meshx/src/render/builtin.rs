@@ -32,6 +32,10 @@ pub const DRIVERS: &[(&str, &[u8])] = &[
         "egress-secret",
         include_bytes!(concat!(env!("OUT_DIR"), "/egress-secret.wasm")),
     ),
+    (
+        "records",
+        include_bytes!(concat!(env!("OUT_DIR"), "/records.wasm")),
+    ),
 ];
 
 #[cfg(test)]

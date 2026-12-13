@@ -224,6 +224,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "meshx-local-records"
+version = "0.0.0"
+dependencies = [
+ "meshx-local-common",
+ "serde_json",
+]
+
+[[package]]
 name = "meshx-local-service"
 version = "0.0.0"
 dependencies = [

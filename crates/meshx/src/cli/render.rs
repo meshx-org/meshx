@@ -114,6 +114,10 @@ fn local_inputs(ctx: &CliContext) -> Map<String, Value> {
         tls: false,
         files: LocalInputs::default_files_address(http),
         blobstore_root: ctx.data_dir().join(super::dev::DEV_BLOBSTORE_DIR),
+        records_root: ctx
+            .data_dir()
+            .join(crate::dev_render::DEV_RECORDS_DIR)
+            .join(crate::dev_render::project_key(ctx.project_dir())),
         seed: load_seed(&state_path(&ctx.data_dir(), ctx.project_dir())),
     };
     match inputs.to_json() {

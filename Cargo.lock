@@ -3195,6 +3195,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "clap",
  "clap-markdown",
@@ -3214,6 +3215,7 @@ dependencies = [
  "jiff 0.2.46",
  "jsonschema",
  "libc",
+ "meshx-query-store",
  "meshx_client",
  "notify",
  "oci-client",
