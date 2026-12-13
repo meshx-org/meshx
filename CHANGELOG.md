@@ -26,6 +26,12 @@ advisory or CVE IDs, so you can tell whether you need to upgrade.
   `${resources.<name>.<output>}`. `meshx dev` reads `meshx.yaml` by default and
   provisions `egress-secret` resources: a component gets a placeholder, and the
   host sends the real value only to the secret's destinations.
+- The `meshx` library runs render drivers (`meshx::driver`): components that
+  implement `meshx:driver@0.1.0` and render a manifest's resources and
+  workloads for a target. Each call gets a fresh instance with a time and
+  memory limit, and deterministic WASI stand-ins. A driver that imports more
+  than the contract allows, including a provision driver, is refused when it
+  loads.
 - `meshx auth` signs in with MeshX ID.
 - `meshx new`, `build`, `config`, `completion`, `doctor` and `update`.
 

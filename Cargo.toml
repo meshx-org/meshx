@@ -89,6 +89,8 @@ uuid = {workspace = true}
 wash-runtime = {workspace = true, features = ["washlet", "oci", "wasi-config", "wasi-logging", "wasi-blobstore", "wasi-keyvalue", "wasi-otel", "wasm_component_model_implements"]}
 wasm-pkg-client = {workspace = true}
 wasmtime-wasi-http = {workspace = true}
+# The deterministic WASI stand-ins that render drivers run with (`driver.rs`).
+wasmtime-wasi = {workspace = true, features = ["p2", "p3"]}
 wasm-metadata = {workspace = true, features = ["oci"]}
 wasm-pkg-core = {workspace = true}
 wasi-preview1-component-adapter-provider = {workspace = true}
@@ -158,6 +160,7 @@ wash-runtime = {git = "https://github.com/wasmCloud/wasmCloud.git", tag = "v2.13
 wasm-pkg-client = {version = "0.16.1", default-features = false}
 wasm-pkg-core = {version = "0.16.1", default-features = false}
 wasmtime-wasi-http = {version = "48", default-features = false}
+wasmtime-wasi = {version = "48", default-features = false}
 # Same major as wasmtime, so the adapter's WASI ABI matches the runtime
 wasi-preview1-component-adapter-provider = {version = "48", default-features = false}
 which = {version = "8", default-features = false, features = ["real-sys"]}

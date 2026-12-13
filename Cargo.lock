@@ -2873,6 +2873,7 @@ dependencies = [
  "wasm-metadata 0.263.0",
  "wasm-pkg-client",
  "wasm-pkg-core",
+ "wasmtime-wasi",
  "wasmtime-wasi-http",
  "wat",
  "which",

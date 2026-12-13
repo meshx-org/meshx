@@ -11,6 +11,7 @@ pub(crate) mod dev_router;
 pub(crate) mod dev_secrets;
 /// Development utilities for meshx
 pub(crate) mod dev_utils;
+pub mod driver;
 pub mod host_control;
 pub mod inspect;
 pub mod manifest;
