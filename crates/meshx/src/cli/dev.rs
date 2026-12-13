@@ -95,14 +95,16 @@ fn create_async_watcher() -> notify::Result<(
 }
 
 /// Bring the running workloads in line with the render. A workload that
-/// fails to start is logged and skipped, so one bad entry does not end the
-/// session; it is retried on the next manifest change.
+/// fails to start is logged and skipped, so one bad entry does not end a dev
+/// session, where it is retried on the next change. Returns the workloads
+/// that failed, as `namespace/name`.
 pub(crate) async fn reconcile(
     host: &impl HostApi,
     router: &DevRouter,
     running: &mut HashMap<WorkloadKey, RunningWorkload>,
     desired: Vec<DevWorkload>,
-) {
+) -> Vec<String> {
+    let mut failed = Vec::new();
     let mut desired_indexed = HashMap::new();
     for req in desired {
         desired_indexed.insert(req.key(), req);
@@ -140,9 +142,13 @@ pub(crate) async fn reconcile(
                     },
                 );
             }
-            Err(e) => error!(namespace = %key.0, name = %key.1, "failed to start workload: {e:#}"),
+            Err(e) => {
+                error!(namespace = %key.0, name = %key.1, "failed to start workload: {e:#}");
+                failed.push(format!("{}/{}", key.0, key.1));
+            }
         }
     }
+    failed
 }
 
 async fn stop(host: &impl HostApi, workload_id: &str) {
@@ -278,6 +284,7 @@ impl CliCommand for DevCommand {
             meters: ctx.meters(),
             data_dir: ctx.data_dir(),
             project: project.clone(),
+            nats_url: None,
         })
         .await?;
         let state_path = state_path(&ctx.data_dir(), project_dir);
@@ -294,7 +301,9 @@ impl CliCommand for DevCommand {
             .await?
             .with_overrides(overrides);
         match session.render().await {
-            Ok(applied) => runtime.apply(applied).await,
+            Ok(applied) => {
+                runtime.apply(applied).await;
+            }
             Err(e) => error!("failed to render the manifests: {e:#}"),
         }
 
@@ -304,7 +313,7 @@ impl CliCommand for DevCommand {
         // the file would otherwise end the watch, and a manifest's overrides
         // may not exist yet.
         let mut watched = std::collections::BTreeSet::new();
-        for path in session.inputs() {
+        for path in session.watched_files() {
             let dir = path.parent().unwrap_or(Path::new("/")).to_path_buf();
             if watched.insert(dir.clone()) {
                 watcher.watch(&dir, RecursiveMode::NonRecursive)?;
@@ -329,24 +338,27 @@ impl CliCommand for DevCommand {
                 Some(res) = watcher_rx.recv() => {
                     match res {
                         Ok(event) => {
-                            let inputs = session.inputs();
-                            let touches_manifest = event
+                            let watched = session.watched_files();
+                            let touches_watched = event
                                 .paths
                                 .iter()
-                                .any(|p| inputs.contains(p));
-                            if !touches_manifest || event.kind.is_access() {
+                                .any(|p| watched.contains(p));
+                            if !touches_watched || event.kind.is_access() {
                                 continue;
                             }
                             // Editors often save in several steps; let them settle
                             // and coalesce the burst into one reload.
                             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                             while watcher_rx.try_recv().is_ok() {}
-                            if !session.required().all(|p| p.is_file()) {
+                            if let Some(missing) = session.required().find(|p| !p.is_file()) {
+                                warn!(path = %missing.display(), "missing; reloading once it is back");
                                 continue;
                             }
-                            info!("manifest changed, reloading");
+                            info!("manifests or overrides changed, reloading");
                             match session.render().await {
-                                Ok(applied) => runtime.apply(applied).await,
+                                Ok(applied) => {
+                                    runtime.apply(applied).await;
+                                }
                                 Err(e) => error!("failed to render the manifests: {e:#}"),
                             }
                         }
@@ -379,6 +391,8 @@ pub(crate) struct RuntimeOptions {
     /// Where the app catalog keeps its data, under `project`.
     pub data_dir: PathBuf,
     pub project: String,
+    /// The NATS server for `nats` messaging bindings, if there is one.
+    pub nats_url: Option<String>,
 }
 
 /// What runs a render's output, for `meshx dev` and `meshx run`: the host,
@@ -411,6 +425,7 @@ impl Runtime {
             blobstore_root: options.blobstore_root,
             wasi_otel: options.wasi_otel,
             meters: options.meters,
+            nats_url: options.nats_url,
         })
         .await?;
 
@@ -441,11 +456,12 @@ impl Runtime {
         })
     }
 
-    /// Run, serve and catalog what a render asked for.
-    pub(crate) async fn apply(&mut self, applied: Applied) {
+    /// Run, serve and catalog what a render asked for. Returns the
+    /// workloads that failed to start, as `namespace/name`.
+    pub(crate) async fn apply(&mut self, applied: Applied) -> Vec<String> {
         debug!("rendered {:?}", applied);
         self.files.set(applied.served);
-        reconcile(
+        let failed = reconcile(
             self.host.as_ref(),
             &self.router,
             &mut self.running,
@@ -453,6 +469,7 @@ impl Runtime {
         )
         .await;
         self.catalog.apply(&applied.catalog).await;
+        failed
     }
 
     pub(crate) fn log_addresses(&self, http_addr: &str) {

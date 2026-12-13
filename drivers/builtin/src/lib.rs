@@ -15,51 +15,56 @@ mod messaging;
 mod records;
 mod service;
 
-struct Local;
+/// Every type this driver serves, by its module's type: `describe` lists
+/// them and `provision` dispatches on them, so a type is added in one place.
+macro_rules! types {
+    ($($ty:path),* $(,)?) => {
+        fn describe_types() -> Vec<TypeCapabilities> {
+            vec![$(<$ty>::describe()),*]
+        }
 
-impl Guest for Local {
+        async fn provision_type(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
+            let (kind, name) = match &request.subject {
+                Subject::Resource(r) => (SubjectKind::Resource, r.declaration.type_.clone()),
+                Subject::Workload(w) => (SubjectKind::Workload, w.declaration.type_.clone()),
+            };
+            $(
+                let ty = <$ty>::describe();
+                if ty.kind == kind && ty.name == name {
+                    return <$ty>::provision(request).await;
+                }
+            )*
+            Err(DriverError::Failed(format!(
+                "this driver doesn't provision {kind:?} type `{name}`"
+            )))
+        }
+    };
+}
+
+types![
+    service::Service,
+    app::App,
+    intents::Intents,
+    http_server::HttpServer,
+    http_client::HttpClient,
+    blobstore::Blobstore,
+    messaging::Messaging,
+    egress_secret::EgressSecret,
+    records::Records,
+];
+
+struct Builtin;
+
+impl Guest for Builtin {
     fn describe() -> Capabilities {
-        capabilities(vec![
-            service::Service::describe(),
-            app::App::describe(),
-            intents::Intents::describe(),
-            http_server::HttpServer::describe(),
-            http_client::HttpClient::describe(),
-            blobstore::Blobstore::describe(),
-            messaging::Messaging::describe(),
-            egress_secret::EgressSecret::describe(),
-            records::Records::describe(),
-        ])
+        capabilities(describe_types())
     }
 
     async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
-        let (kind, name) = match &request.subject {
-            Subject::Resource(r) => (SubjectKind::Resource, r.declaration.type_.clone()),
-            Subject::Workload(w) => (SubjectKind::Workload, w.declaration.type_.clone()),
-        };
-        match (kind, name.as_str()) {
-            (SubjectKind::Workload, "service") => service::Service::provision(request).await,
-            (SubjectKind::Workload, "app") => app::App::provision(request).await,
-            (SubjectKind::Resource, "intents") => intents::Intents::provision(request).await,
-            (SubjectKind::Resource, "http-server") => {
-                http_server::HttpServer::provision(request).await
-            }
-            (SubjectKind::Resource, "http-client") => {
-                http_client::HttpClient::provision(request).await
-            }
-            (SubjectKind::Resource, "blobstore") => blobstore::Blobstore::provision(request).await,
-            (SubjectKind::Resource, "messaging") => messaging::Messaging::provision(request).await,
-            (SubjectKind::Resource, "egress-secret") => {
-                egress_secret::EgressSecret::provision(request).await
-            }
-            (SubjectKind::Resource, "records") => records::Records::provision(request).await,
-            _ => Err(DriverError::Failed(format!(
-                "this driver doesn't provision {kind:?} type `{name}`"
-            ))),
-        }
+        provision_type(request).await
     }
 
-    // Local drivers only render: they create nothing to remove or check.
+    // It only renders: it creates nothing to remove or check.
     async fn deprovision(_: DeprovisionRequest) -> Result<DeprovisionResult, DriverError> {
         deprovisioned()
     }
@@ -69,4 +74,4 @@ impl Guest for Local {
     }
 }
 
-common::export!(Local with_types_in common);
+common::export!(Builtin with_types_in common);

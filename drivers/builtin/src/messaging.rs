@@ -32,15 +32,10 @@ impl Messaging {
     pub async fn provision(request: ProvisionRequest) -> Result<ProvisionResult, DriverError> {
         let target = target(&request.context)?;
         let resource = resource(&request)?;
-        let (backend, artifacts): (Vec<(String, String)>, _) = match target {
-            Target::Local => (vec![("backend".into(), "in-memory".into())], vec![]),
-            Target::Compose => (
-                vec![
-                    ("backend".into(), "nats".into()),
-                    ("servers".into(), format!("nats://{NATS}:4222")),
-                ],
-                vec![compose_artifact(NATS, &nats())],
-            ),
+        let backend = backend(target);
+        let artifacts = match target {
+            Target::Local => vec![],
+            Target::Compose => vec![compose_artifact(NATS, &nats())],
         };
         let bindings = resource
             .consumers
@@ -78,6 +73,17 @@ impl Messaging {
     }
 }
 
+/// The binding config that picks wash-runtime's messaging backend. For
+/// `nats`, the server is the host's to set (`meshx run` sets this project's
+/// NATS service): wash-runtime refuses a binding that names its own.
+fn backend(target: Target) -> Vec<(String, String)> {
+    let backend = match target {
+        Target::Local => "in-memory",
+        Target::Compose => "nats",
+    };
+    vec![("backend".into(), backend.into())]
+}
+
 /// The NATS service's name in the Compose project.
 const NATS: &str = "nats";
 
@@ -97,4 +103,18 @@ fn nats() -> serde_json::Value {
             },
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compose_picks_nats_and_leaves_its_server_to_the_host() {
+        // wash-runtime refuses a binding that sets `url` or `servers`.
+        assert_eq!(
+            backend(Target::Compose),
+            [("backend".into(), "nats".into())]
+        );
+    }
 }

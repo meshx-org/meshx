@@ -39,7 +39,7 @@ impl EgressSecret {
                 "type": "object",
                 "required": ["destinations"],
                 "properties": {
-                    "fromEnv": {"type": "string", "minLength": 1},
+                    "fromEnv": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
                     "fromFile": {"type": "string", "minLength": 1},
                     "destinations": {"type": "array", "minItems": 1, "items": {"type": "string"}},
                     "header": {"type": "string"},

@@ -17,6 +17,7 @@ use wash_runtime::host::Host;
 use wash_runtime::host::http::{Ingress, IngressPeer, TlsConfig};
 use wash_runtime::observability::{MeterKind, Meters};
 use wash_runtime::plugin::{
+    PluginBindingSet, PluginBindings,
     wasi_blobstore::FilesystemBlobstore,
     wasi_config::DynamicConfig,
     wasi_keyvalue::{FilesystemKeyValue, InMemoryKeyValue},
@@ -53,6 +54,10 @@ pub(crate) struct HostOptions {
     pub wasi_otel: bool,
     /// What to measure about guests (`--meters`).
     pub meters: MeterKind,
+    /// The NATS server `wasmcloud:messaging` bindings with the `nats`
+    /// backend use. Only the operator sets it: wash-runtime refuses a
+    /// binding that names its own server.
+    pub nats_url: Option<String>,
 }
 
 /// A started host and the router its ingress uses.
@@ -169,6 +174,11 @@ pub(crate) async fn start(options: HostOptions) -> anyhow::Result<RunningHost> {
     // picks its backend from its own config (`backend`, `url`, ...).
     // wash-runtime only serves these when the embedder registers them.
     host_builder = host_builder.with_multiplexed_plugins()?;
+    if let Some(url) = &options.nats_url {
+        host_builder = host_builder.with_plugin_bindings(PluginBindings::new().with_plugin(
+            PluginBindingSet::new("wasmcloud-messaging-multiplexed").with_default("url", url),
+        ));
+    }
     debug!("host plugins registered");
 
     let host = host_builder.build()?.start().await?;

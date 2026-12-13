@@ -1,36 +1,25 @@
 //! `meshx run`: run a render that `meshx render --target compose` wrote,
 //! without drivers or manifests. It is what the Compose project's `meshx`
 //! service runs: the same host, files listener and app catalog as
-//! `meshx dev`, applying the render once.
+//! `meshx dev`, applying the render once. It listens and keeps its data where
+//! the render says the `meshx` container does.
 
-use std::path::PathBuf;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 
-use anyhow::Context as _;
+use anyhow::{Context as _, bail};
 use clap::Args;
 use tracing::info;
 
 use crate::cli::dev::{Runtime, RuntimeOptions};
 use crate::cli::{CliCommand, CliContext, CommandOutput};
-use crate::render::compose::Bundle;
+use crate::render::compose::{Bundle, DATA, FILES_PORT, HTTP_PORT, NATS_URL};
 
 #[derive(Debug, Clone, Args)]
 pub struct RunCommand {
-    /// The render's directory: the Compose project's `meshx/`, which holds
-    /// `render.json`.
+    /// The render's directory: the Compose project's `meshx/`.
     #[clap(value_name = "DIR")]
     pub dir: PathBuf,
-
-    /// The address on which the HTTP server listens.
-    #[clap(long, default_value = "0.0.0.0:8080")]
-    pub address: String,
-
-    /// The address on which apps' components and files are served.
-    #[clap(long, default_value = "0.0.0.0:8081")]
-    pub files_address: String,
-
-    /// Where blobs and the app catalog's data are kept.
-    #[clap(long, default_value = "/data")]
-    pub data_dir: PathBuf,
 }
 
 impl CliCommand for RunCommand {
@@ -42,28 +31,28 @@ impl CliCommand for RunCommand {
             .await
             .context("failed to apply the render")?;
 
-        let http = self
-            .address
-            .parse()
-            .with_context(|| format!("invalid address '{}'", self.address))?;
-        let files = self
-            .files_address
-            .parse()
-            .with_context(|| format!("invalid files address '{}'", self.files_address))?;
+        let http = SocketAddr::from(([0, 0, 0, 0], HTTP_PORT));
+        let data_dir = Path::new(DATA);
         let mut runtime = Runtime::start(RuntimeOptions {
             http,
-            files: Some(files),
+            files: Some(SocketAddr::from(([0, 0, 0, 0], FILES_PORT))),
             tls: None,
             keyvalue_path: None,
-            blobstore_root: self.data_dir.join("blobstore"),
+            blobstore_root: data_dir.join("blobstore"),
             wasi_otel: false,
             meters: ctx.meters(),
-            data_dir: self.data_dir.clone(),
+            data_dir: data_dir.to_path_buf(),
             project: "run".into(),
+            nats_url: Some(NATS_URL.into()),
         })
         .await?;
-        runtime.apply(applied).await;
-        runtime.log_addresses(&self.address);
+        let failed = runtime.apply(applied).await;
+        if !failed.is_empty() {
+            // Up but without them, the project would look healthy.
+            runtime.stop().await;
+            bail!("these workloads failed to start: {}", failed.join(", "));
+        }
+        runtime.log_addresses(&http.to_string());
         info!("running (Ctrl+C or SIGTERM to stop)...");
 
         shutdown.ready().await;

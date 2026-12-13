@@ -65,8 +65,10 @@ jobs:
           RUST_BACKTRACE: "1"
         run: |
           cargo test --workspace
-          # The components meshx embeds are a workspace of their own.
+          # The components and the built-in driver meshx embeds are
+          # workspaces of their own.
           cargo test --manifest-path components/Cargo.toml
+          cargo test --manifest-path drivers/Cargo.toml
 
   lint:
     runs-on: ubuntu-latest

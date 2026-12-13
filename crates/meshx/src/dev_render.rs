@@ -177,7 +177,7 @@ impl Session {
 
     /// The files a render reads: the manifests, their own overrides whether
     /// they exist yet or not, and the given overrides.
-    pub(crate) fn inputs(&self) -> Vec<PathBuf> {
+    pub(crate) fn watched_files(&self) -> Vec<PathBuf> {
         let mut files = self.manifests.clone();
         files.extend(self.manifests.iter().map(|m| overrides::sibling(m)));
         files.extend(self.overrides.iter().cloned());
@@ -399,9 +399,12 @@ pub(crate) async fn apply(rendered: &Rendered) -> anyhow::Result<Applied> {
                         uid,
                     )?;
                 }
-                // The Compose project runs the backing services; the meshx
-                // container runs everything else.
-                "compose-service" => {}
+                // Only a Compose project runs these, and `meshx run`'s
+                // bundle leaves them out.
+                "compose-service" => warn!(
+                    uid = %subject.uid,
+                    "ignoring a Compose service, which only the `compose` target runs"
+                ),
                 "served-content" => serve(
                     artifact.name.clone(),
                     Served::Content {

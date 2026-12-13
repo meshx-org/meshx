@@ -255,7 +255,8 @@ pub fn derived(parts: &[&str], len: usize) -> String {
     out
 }
 
-/// What every local driver answers to `deprovision`: it created nothing.
+/// What a driver that only renders answers to `deprovision`: it created
+/// nothing.
 pub fn deprovisioned() -> Result<DeprovisionResult, DriverError> {
     Ok(DeprovisionResult {
         status: Status::Ready,

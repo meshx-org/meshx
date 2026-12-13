@@ -86,7 +86,7 @@ fn postgres(password: &str) -> serde_json::Value {
                 },
                 "volumes": ["postgres-data:/var/lib/postgresql/data"],
                 "healthcheck": {
-                    "test": ["CMD-SHELL", "pg_isready -U meshx -d meshx"],
+                    "test": ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U meshx -d meshx"],
                     "interval": "2s",
                     "timeout": "5s",
                     "retries": 30,
@@ -97,9 +97,12 @@ fn postgres(password: &str) -> serde_json::Value {
     })
 }
 
-/// A resource's schema: its uid, readable, in what the query store accepts
-/// (a lowercase letter, then lowercase letters, digits and `_`, at most 63).
+/// A resource's schema, in what the query store accepts (a lowercase letter,
+/// then lowercase letters, digits and `_`, at most 63 bytes). It is the uid
+/// made readable, which isn't unique (`a-b/c` and `a/b-c` read alike), so a
+/// hash of the uid ends it.
 fn schema_name(uid: &str) -> String {
+    const HASH: usize = 10;
     let mut name: String = uid
         .chars()
         .map(|c| match c.to_ascii_lowercase() {
@@ -107,13 +110,36 @@ fn schema_name(uid: &str) -> String {
             _ => '_',
         })
         .collect();
-    if !name.starts_with(|c: char| c.is_ascii_lowercase()) {
+    // Postgres keeps `pg_` names for itself.
+    if !name.starts_with(|c: char| c.is_ascii_lowercase()) || name.starts_with("pg_") {
         name.insert_str(0, "r_");
     }
-    if name.len() > 63 {
-        name.truncate(50);
-        name.push('_');
-        name.push_str(&derived(&[uid], 12).to_ascii_lowercase());
-    }
+    name.truncate(63 - 1 - HASH);
+    name.push('_');
+    name.push_str(&derived(&[uid], HASH).to_ascii_lowercase());
     name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schema_names_are_distinct_and_valid() {
+        let a = schema_name("a-b/c");
+        let b = schema_name("a/b-c");
+        assert_ne!(a, b);
+        assert!(a.starts_with("a_b_c_"), "{a}");
+        for uid in ["a-b/c", "pg/x", "1app/x", &"long-".repeat(40)] {
+            let name = schema_name(uid);
+            assert!(name.len() <= 63, "{name}");
+            assert!(!name.starts_with("pg_"), "{name}");
+            assert!(name.starts_with(|c: char| c.is_ascii_lowercase()), "{name}");
+            assert!(
+                name.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+                "{name}"
+            );
+        }
+    }
 }

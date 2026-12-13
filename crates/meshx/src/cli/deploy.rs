@@ -35,9 +35,11 @@ async fn collect_yaml_files(dir_path: &PathBuf) -> anyhow::Result<Vec<PathBuf>> 
         .context("Failed to read directory entry")?
     {
         let path = entry.path();
+        // Overrides are for `meshx dev` and `meshx render`, never a deploy.
         if path.is_file()
             && let Some(extension) = path.extension()
             && (extension == "yaml" || extension == "yml")
+            && !crate::overrides::is_sibling(&path)
         {
             yaml_files.push(path);
         }
@@ -321,5 +323,21 @@ impl CliCommand for DeployCommand {
             ),
             None,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_directory_deploy_leaves_overrides_out() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        for name in ["meshx.yaml", "meshx.overrides.yaml", "notes.txt"] {
+            std::fs::write(dir.path().join(name), "apiVersion: meshx.co/v2\n")?;
+        }
+        let files = collect_yaml_files(&dir.path().to_path_buf()).await?;
+        assert_eq!(files, [dir.path().join("meshx.yaml")]);
+        Ok(())
     }
 }

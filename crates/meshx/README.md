@@ -153,7 +153,7 @@ with its own params, outputs and interfaces. meshx has one built in, which
 serves these types for the `local` target that `meshx dev` runs (and for
 `compose`, below):
 
-| Type            | Kind     | Locally                                                         |
+| Type            | Kind     | For `local`                                                     |
 | --------------- | -------- | --------------------------------------------------------------- |
 | `service`       | workload | runs on the dev host                                            |
 | `app`           | workload | served for a shell, and installed in the app catalog            |
@@ -200,13 +200,19 @@ ports 8080 and 8081), and a service per backend the render needs:
 | the rest    | as for `local`, in the `meshx` service                               |
 
 `deploy/meshx/` holds the render and copies of the `file://` components and
-app files it uses, so the folder runs wherever Docker does. Secrets aren't
-copied: an `egress-secret` with `fromEnv` passes the variable through from
-the shell that runs `docker compose`, and one with `fromFile` is mounted
-read-only. The project is plain Compose: add services or a
-`compose.override.yaml` as you like, but rendering again overwrites
-`compose.yaml` and `meshx/`. `--image` picks the meshx image the project runs.
-`hostPath` volumes aren't supported for `compose` yet.
+app files it uses, so the folder runs wherever Docker does. `egress-secret`
+values aren't copied: one with `fromEnv` passes the variable through from the
+shell that runs `docker compose`, and one with `fromFile` is mounted read-only
+from where it is, which ties the project to this machine. The project does
+hold the passwords of the services it starts, and `meshx/seed`, which they
+derive from: keep it as private as their data.
+
+The project is plain Compose: add services or a `compose.override.yaml` as you
+like. Rendering again replaces `compose.yaml` and `meshx/` and keeps the seed,
+so the services' passwords stay the same; a render that fails changes
+nothing. If a workload fails to start, `meshx run` stops and the `meshx`
+service exits. `--image` picks the meshx image the project runs. `hostPath`
+volumes aren't supported for `compose` yet.
 
 ### Overrides
 
@@ -214,14 +220,17 @@ An overrides file is a partial manifest that `meshx dev` and `meshx render`
 merge into a manifest before using it, the way kustomize patches a resource.
 Use it to run a manifest locally without editing it: a local build instead of
 the published image, or a value an environment would otherwise supply.
-`meshx deploy` never applies overrides.
+`meshx deploy` never applies overrides, and deploying a directory skips
+`*.overrides.yaml` files.
 
 A manifest's own overrides sit beside it (`meshx.yaml` takes
 `meshx.overrides.yaml`) and apply whenever the file exists, so you can keep
 the file out of version control. `--overrides <file>` applies another file to
 the app its `metadata.name` names; give it once per file. A manifest's own
 overrides apply first, then the given ones in order, and `meshx dev` reloads
-when any of them changes.
+when any of them changes. `meshx render` lists the overrides it applied, a
+`compose` render included. Relative paths in any overrides file, such as
+`file://` images, are relative to the manifest, not to the overrides file.
 
 ```yaml
 # meshx.overrides.yaml, beside the manifest
