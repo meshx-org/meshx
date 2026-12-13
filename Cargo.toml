@@ -110,6 +110,10 @@ rustix = {workspace = true, features = ["fs"]}
 [target.'cfg(windows)'.dependencies]
 windows-sys = {workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"]}
 
+[build-dependencies]
+# Turns the built-in drivers into components (build.rs).
+wit-component = {workspace = true}
+
 [dev-dependencies]
 bytes = {workspace = true}
 rcgen = {workspace = true, features = ["crypto", "aws_lc_rs", "pem", "x509-parser"]}

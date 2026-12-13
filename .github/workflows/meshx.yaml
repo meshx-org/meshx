@@ -58,9 +58,6 @@ jobs:
           persist-credentials: false
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
-        with:
-          # wasm32-unknown-unknown builds the driver runner's test driver.
-          rust-targets: "wasm32-wasip2,wasm32-unknown-unknown"
       - name: Build
         run: cargo build
       - name: Test
@@ -173,7 +170,8 @@ jobs:
           rust-toolchain: stable
           # Only needed for ubuntu
           install-zigbuild: ${{ matrix.runner == 'ubuntu-latest' }}
-          rust-targets: "${{ matrix.target }}"
+          # wasm32-unknown-unknown: build.rs builds the built-in drivers for it.
+          rust-targets: "${{ matrix.target }},wasm32-unknown-unknown"
           # Release binaries build from a clean state, without the shared cache.
           cache: "false"
 

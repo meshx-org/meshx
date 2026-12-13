@@ -11,6 +11,10 @@ ARG CARGO_CHEF_VERSION=0.1.78
 RUN cargo install cargo-chef --version "${CARGO_CHEF_VERSION}" --locked --root /usr/local \
     && rm -rf "${CARGO_HOME:-/root/.cargo}/registry"
 USER nonroot
+# The built-in drivers build for wasm32-unknown-unknown, which this image's
+# Rust can't target; build.rs builds them with this toolchain instead.
+RUN rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+ENV MESHX_DRIVERS_TOOLCHAIN=stable
 
 # The recipe lists the manifests and lockfile, without any source code, so it
 # changes only when the dependencies do.

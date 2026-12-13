@@ -71,7 +71,8 @@ fn world_item(resolve: &Resolve, key: &WorldKey, item: &WitItem) -> Option<World
 
 /// Whether `interface` (`ns:pkg/iface@version`) matches `pattern`.
 ///
-/// A pattern is `*`, `ns:*`, `ns:pkg/*` or `ns:pkg/iface`, with an optional
+/// A pattern is `*`, `ns:*`, `ns:pkg/*`, `*/iface` (that interface in any
+/// package) or `ns:pkg/iface`, with an optional
 /// `@version`. Without one, any version matches.
 pub fn interface_matches(pattern: &str, interface: &str) -> bool {
     let (interface_name, interface_version) = split_version(interface);
@@ -81,6 +82,11 @@ pub fn interface_matches(pattern: &str, interface: &str) -> bool {
     }
     if pattern_name == "*" {
         return true;
+    }
+    if let Some(name) = pattern_name.strip_prefix("*/") {
+        return interface_name
+            .rsplit_once('/')
+            .is_some_and(|(_, interface)| interface == name);
     }
     if let Some(prefix) = pattern_name.strip_suffix('*') {
         return interface_name.starts_with(prefix);
@@ -194,6 +200,8 @@ pub(crate) mod tests {
             ("wasi:http/types@0.2.0", "wasi:http/types@0.2.0", true),
             ("wasi:http/types@0.3.0", "wasi:http/types@0.2.0", false),
             ("wasi:http/handler", "wasi:http/types@0.2.0", false),
+            ("*/app-component", "yel:app/app-component@0.1.0", true),
+            ("*/app-component", "yel:app/other@0.1.0", false),
         ] {
             assert_eq!(
                 interface_matches(pattern, interface),
