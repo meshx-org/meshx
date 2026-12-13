@@ -1,0 +1,12 @@
+package meshx:app-registry@0.1.0;
+
+/// The app-registry component: reads workspace app manifests from the
+/// query store and serves them as a REST API, and takes the catalog
+/// writes a deployer makes when it renders an app. It owns these
+/// tables (app, app_handler, app_intent_filter, app_handler_endpoint,
+/// app_keybinding, app_navigation, app_component_import, app_asset) and
+/// declares a static claim for all of them.
+world app-registry {
+    import meshx:query/store@0.2.0;
+    export meshx:query/requirements@0.2.0;
+}

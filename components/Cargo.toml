@@ -1,0 +1,13 @@
+# Components meshx runs itself, as wasm: `meshx dev` hosts them, and their
+# images are what a platform pulls. meshx's build.rs builds them for
+# wasm32-wasip2 and embeds them. Not part of the meshx workspace: they build
+# for another target.
+[workspace]
+members = [
+  "app-registry",
+]
+resolver = "3"
+
+[profile.release]
+opt-level = "s"
+strip = true

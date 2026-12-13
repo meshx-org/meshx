@@ -1,0 +1,25 @@
+[package]
+description = "The app catalog: app manifests over meshx:query, served as a REST API"
+edition = "2021"
+license = "Apache-2.0"
+name = "app-registry"
+publish = false
+version = "0.1.0"
+
+[dependencies]
+axum = {version = "0.8", default-features = false, features = ["macros", "json", "matched-path", "query"]}
+base64 = "0.22"
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"
+sha2 = "0.10"
+tower = "0.5"
+utoipa = {version = "5", features = ["axum_extras", "preserve_order"]}
+utoipa-axum = "0.2"
+wasip3 = {version = "0.8", features = ["http-compat"]}
+wit-bindgen = "0.61"
+
+# An rlib here so the tests link natively; the wasm build asks for a cdylib
+# (`cargo rustc --crate-type cdylib`), whose `:`-named exports a native linker
+# refuses.
+[lib]
+crate-type = ["rlib"]

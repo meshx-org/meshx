@@ -1,5 +1,6 @@
 [toolchain]
 channel = "stable"
 components = ["clippy", "rustfmt"]
-# build.rs builds the built-in drivers (drivers/) for wasm.
-targets = ["wasm32-unknown-unknown"]
+# build.rs builds the built-in drivers (drivers/) and components
+# (components/) for wasm.
+targets = ["wasm32-unknown-unknown", "wasm32-wasip2"]

@@ -65,6 +65,8 @@ jobs:
           RUST_BACKTRACE: "1"
         run: |
           cargo test --workspace
+          # The components meshx embeds are a workspace of their own.
+          cargo test --manifest-path components/Cargo.toml
 
   lint:
     runs-on: ubuntu-latest
@@ -170,8 +172,8 @@ jobs:
           rust-toolchain: stable
           # Only needed for ubuntu
           install-zigbuild: ${{ matrix.runner == 'ubuntu-latest' }}
-          # wasm32-unknown-unknown: build.rs builds the built-in drivers for it.
-          rust-targets: "${{ matrix.target }},wasm32-unknown-unknown"
+          # build.rs builds the built-in drivers and components for wasm.
+          rust-targets: "${{ matrix.target }},wasm32-unknown-unknown,wasm32-wasip2"
           # Release binaries build from a clean state, without the shared cache.
           cache: "false"
 
