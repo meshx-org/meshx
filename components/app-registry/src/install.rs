@@ -637,7 +637,7 @@ pub(crate) async fn put_assets(
         )));
     }
 
-    let mut wanted = Vec::with_capacity(body.assets.len());
+    let mut wanted = Vec::new();
     let mut seen = BTreeSet::new();
     for asset in &body.assets {
         valid_path("assets[].path", &asset.path)?;
