@@ -30,8 +30,6 @@ You need:
   `rust-toolchain.toml` pins the stable channel, so `rustup` installs it the
   first time you run `cargo`.
 - The nightly toolchain, for formatting only: `rustup toolchain install nightly --component rustfmt`.
-- [protoc](https://grpc.io/docs/protoc-installation/) 29 or later, which CI
-  installs before it builds.
 
 ## Building and testing
 
