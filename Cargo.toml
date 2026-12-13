@@ -97,6 +97,7 @@ wasi-preview1-component-adapter-provider = {workspace = true}
 rustls-pki-types = {workspace = true}
 which = {workspace = true}
 wit-component = {workspace = true}
+wit-parser = {workspace = true, features = ["std"]}
 
 # Locking the WIT package cache
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -116,6 +117,8 @@ tokio-rustls = {workspace = true}
 wat = {workspace = true, features = ["component-model"]}
 futures = {workspace = true}
 http = {workspace = true}
+# Builds test components from WIT.
+wit-component = {workspace = true, features = ["dummy-module"]}
 # Keeps the manifest parser in step with schemas/manifest-v2.schema.json.
 jsonschema = {workspace = true}
 
@@ -178,6 +181,7 @@ rustls-pki-types = {version = "1.16", features = ["std"]}
 sha2 = {version = "0.10", default-features = false}
 windows-sys = {version = "0.61", default-features = false}
 wit-component = {version = "0.263", default-features = false}
+wit-parser = {version = "0.263", default-features = false}
 wasm-metadata = {version = "0.263", default-features = false}
 wat = {version = "1.263", default-features = false}
 
