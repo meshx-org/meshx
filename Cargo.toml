@@ -228,9 +228,3 @@ opt-level = 3
 inherits = "release"
 codegen-units = 16
 lto = false
-
-# fiber's main still takes wash-runtime from the v2.13.1 git tag, which Cargo
-# counts as a second crate. The crates.io release has the same sources; this
-# resolves fiber's to it. Remove once fiber takes it from crates.io.
-[patch."https://github.com/wasmCloud/wasmCloud.git"]
-wash-runtime = {version = "=2.13.1"}

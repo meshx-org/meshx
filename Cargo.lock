@@ -1735,7 +1735,7 @@ checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 [[package]]
 name = "fiber-authz-cedar"
 version = "0.1.0-draft"
-source = "git+https://github.com/meshx-org/fiber.git?branch=main#443fc1bc38eb7da3e19121fd185dad93e8d0668c"
+source = "git+https://github.com/meshx-org/fiber.git?branch=main#a382b1c8671d55a51169c8225f1cbab1781b7048"
 dependencies = [
  "anyhow",
  "async-trait",
