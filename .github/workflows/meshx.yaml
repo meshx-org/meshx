@@ -58,8 +58,11 @@ jobs:
           persist-credentials: false
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
+      # Build what the tests need, the binary included, once. A plain `cargo
+      # build` would compile it without the workspace's dev-dependencies, so
+      # their features would change and the tests would build it all again.
       - name: Build
-        run: cargo build
+        run: cargo test --workspace --no-run
       - name: Test
         env:
           RUST_BACKTRACE: "1"
