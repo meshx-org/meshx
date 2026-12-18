@@ -26,3 +26,8 @@ settings.local.json
 .DS_Store
 
 examples
+# The shell's icons (Phosphor SVGs), copied in, not checked in.
+/third_party/icons
+# The shell's and gpui-ce's examples (the ignore above is for a top-level one).
+!/crates/*/examples/
+!/third_party/gpui-ce/crates/*/examples/

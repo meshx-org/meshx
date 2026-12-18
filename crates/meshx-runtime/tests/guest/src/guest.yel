@@ -1,0 +1,106 @@
+// The shell's test guest: one of everything of yel:ui's content, its news told in a text.
+
+package yel:guest@0.1.0;
+
+from "yel:ui" include content, dom, events, intents, transfers, clipboard;
+from "meshx:data" include handles;
+from "yel:widgets" include meshx;
+
+module app-component {
+    view App {
+        title: string = "Guest";
+        @(mount) intent: intents.intent = { action: "VIEW", uri: none, types: [], categories: [], grant: none, items: [], };
+        @(private) said: string = "";
+
+        VStack {
+            Text { "{said}" }
+            Button { aria-label: "pick"  "Pick"  on.click: { -> said = told(intents.start-for-result(pick())); } }
+            Button { aria-label: "pick-later"  "Later"  on.click: { -> start ask(0, { text -> said = text; }); } }
+            Button { aria-label: "pick-much-later"  "Much later"  on.click: { -> start ask(50, { text -> said = text; }); } }
+            Button { aria-label: "count"  "Count"  on.click: { -> said = "{said}+"; } }
+            Button { aria-label: "save"  "Save"  on.click: { ->
+                intents.start({ action: "SEND", uri: none, types: ["text/plain"], categories: ["device"], grant: none,
+                    items: [{ name: some("note.txt"), path: none, size: none, pixels: none,
+                        representations: [{ media-type: "text/plain", value: text("hello"), visible-to: everywhere, },], },], });
+            } }
+            Button { aria-label: "copy"  "Copy"  on.click: { ->
+                said = "copied {clipboard.write([item("a", "application/x-guest", "secret"),])}";
+            } }
+            VStack {
+                accepts: { types: ["application/x-guest", "*/*", "inode/directory",], operations: content.operations.copy | content.operations.move, access: content.access.send, multiple: true, follow: true, }
+                on.receive: { got -> said = received(got); }
+                on.transfer: { status -> said = "{said}; {news(status)}"; }
+            }
+            VStack {
+                offers: { items: [item("a", "application/x-guest", "secret"),], operations: content.operations.copy, access: read, label: some("One"), }
+                on.offered: { taken -> said = match taken { some(_) => "{said}; taken", none => "{said}; not taken", }; }
+            }
+        }
+    }
+
+    @(private) item: func(name: string, type: string, value: string) -> content.item {
+        { name: some(name), path: none, size: none, pixels: none,
+          representations: [{ media-type: type, value: text(value), visible-to: app, },
+                            { media-type: "text/plain", value: text("public"), visible-to: everywhere, },], }
+    }
+
+    // (as Mail and Chat attach: of whatever answers, not the device by name)
+    @(private) pick: func() -> intents.intent {
+        { action: "PICK", uri: none, types: ["image/*",], categories: ["multiple",], grant: some(content.access.send), items: [], }
+    }
+
+    @(private) ask: async func(ms: s64, tell: func(string)) {
+        if ms > 0 { wait sleep(ms); }
+        tell(told(intents.start-for-result(pick())));
+    }
+
+    @(private) told: func(outcome: option<intents.intent>) -> string {
+        match outcome {
+            none => "none",
+            some(got) => {
+                let names = "";
+                for one in got.items { names = "{names} {one.name.unwrap-or("?")}"; }
+                "picked{names}"
+            },
+        }
+    }
+
+    @(private) received: func(got: content.receive-event) -> string {
+        if got.phase != content.phase.receive { return "{got.phase} {got.types.len()}"; }
+        let out = "received {got.items.len()}";
+        for one in got.items {
+            for r in one.representations {
+                match r.value {
+                    handle(token) => {
+                        match transfers.send(token, { url: target(), method: post, }) {
+                            ok(_) => { out = "{out} sent"; },
+                            err(why) => { out = "{out} refused {why}"; },
+                        }
+                        match handles.read(token, 0, 10) {
+                            ok(bytes) => { out = "{out} read {bytes.len()}"; },
+                            err(_) => { out = "{out} unread"; },
+                        }
+                        match handles.describe(token) {
+                            ok(about) => { out = "{out} {about.name}"; },
+                            err(_) => { out = "{out} unknown"; },
+                        }
+                    },
+                    text(t) => { out = "{out} {r.media-type}={t}"; },
+                    _ => {},
+                }
+            }
+        }
+        out
+    }
+
+    @(private) target: func() -> string { "http://files.example/upload?name=%7Bname%7D" }
+
+    @(private) news: func(status: transfers.status) -> string {
+        match status.state {
+            sending => "sending",
+            done(answer) => "done {answer.status} {answer.body}",
+            failed(why) => "failed {why}",
+            cancelled => "cancelled",
+        }
+    }
+}

@@ -32,3 +32,7 @@ hyper-util = {workspace = true, features = ["tokio"]}
 # Real Postgres and MySQL for the conformance suite. Every test skips when
 # Docker is unreachable, unless QUERY_STORE_REQUIRE_DOCKER=1.
 testcontainers = {workspace = true}
+
+# [workspace.lints] are the shell's and gpui-ce's; the CLI keeps the defaults.
+[lints.cargo]
+missing_lints_inheritance = "allow"

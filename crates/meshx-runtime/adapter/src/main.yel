@@ -1,0 +1,45 @@
+// The run adapter: what makes a yel app a wash service (src/service.rs). An app is a reactor (no
+// main), so it can be composed into another app as well as opened on its own; the shell composes
+// it with this command as it opens it, and this command's main is the service's
+// wasi:cli/run@0.3.0. It makes the calls the shell asks for, one at a time, and ends each with
+// session.done, where the shell takes the turn. The app's tasks (a load it started in mount) go on
+// between calls.
+
+from "meshx:shell" include app-component;
+from "meshx:shell" include session;
+
+main: async func() {
+    // resume first: it starts this instance's life (the shell counts lives, so a constructor that
+    // traps counts too); after a restart, it's where the app was
+    let at = session.resume();
+    let app = app-component.app.new();
+    match at {
+        some(let at) => {
+            wait app.mount(at.root, at.intent);
+            session.done(ok(""));
+        },
+        none => {},
+    }
+    loop {
+        match wait session.next() {
+            mount(let at) => {
+                wait app.mount(at.root, at.intent);
+                session.done(ok(""));
+            },
+            dispatch(let call) => {
+                wait app.dispatch(call.handler-id, call.payload);
+                session.done(ok(""));
+            },
+            set-intent(let intent) => {
+                wait app.set-intent(intent);
+                session.done(ok(""));
+            },
+            title => session.done(ok(app.get-title())),
+            unmount => {
+                app.unmount();
+                session.done(ok(""));
+                return;
+            },
+        }
+    }
+}

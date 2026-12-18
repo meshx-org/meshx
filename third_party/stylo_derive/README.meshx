@@ -1,0 +1,12 @@
+stylo_derive 0.24.0 from crates.io (MPL-2.0), patched in by the workspace's
+[patch.crates-io]. One change, in to_css.rs: the three `Ok(())`s it emits
+where a `?` can follow are spelled `Ok::<(), ::std::fmt::Error>(())`.
+
+Stylo's generated ToCss code does `{ ...; Ok(()) }?`. Rust can infer the error
+type only while `std::fmt::Error` has no `From` impl other than the reflexive
+one. serde_fmt adds one, and it comes in through log's `kv_unstable_serde`,
+which gpui-ce's workspace dependencies turn on. Without this change, stylo
+fails with E0282 ("type annotations needed").
+
+Drop this patch when Stylo spells the type out, or when the workspace stops
+enabling `kv_unstable_serde`.

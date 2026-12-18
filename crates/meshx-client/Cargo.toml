@@ -20,3 +20,7 @@ reqwest = { version = "^0.12", default-features = false, features = ["json", "mu
 default = ["native-tls"]
 native-tls = ["reqwest/native-tls"]
 rustls-tls = ["reqwest/rustls-tls"]
+
+# [workspace.lints] are the shell's and gpui-ce's; the CLI keeps the defaults.
+[lints.cargo]
+missing_lints_inheritance = "allow"

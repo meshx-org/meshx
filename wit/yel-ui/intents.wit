@@ -1,0 +1,61 @@
+package yel:ui@0.2.0;
+
+/// Intents, as the app registry resolves them, both ways.
+///
+/// A component *starts* an intent to ask for something: it says what it wants (`VIEW
+/// meshx://sheets/workbooks/q3`, `VIEW` a file's content URI as its type), never which app
+/// or screen answers. The shell resolves it, through a chooser when several apps answer,
+/// and may refuse it.
+///
+/// A component *receives* an intent as data: `mount(root, intent)` with the one it was
+/// started for, `set-intent(intent)` with each one after (Android's `getIntent()` and
+/// `onNewIntent()`). The shell keeps it with the history entry, so a reload delivers the
+/// same intent again.
+interface intents {
+    use content.{access, item};
+
+    record intent {
+        /// What is wanted: `VIEW`, `EDIT`, `SEND`, `PICK`, `CREATE`…
+        action: string,
+        /// What it is wanted of, when it is about something addressable: a place
+        /// (`meshx://drive-next/folders/f1`) or data (`content://drive-next/files/n1`).
+        uri: option<string>,
+        /// Media types: what it is of (one), or, `PICK`, what would do (`image/*` too).
+        types: list<string>,
+        /// The shell's own: `device` (this computer answers, at once and with no chooser: its
+        /// files for `PICK`, saving for `SEND`), `multiple` and `folder` (`PICK`), `chooser`
+        /// (ask, whatever the default), `replace` (in place of where the app is).
+        categories: list<string>,
+        /// Starting: what is sent that no `uri` addresses. Receiving: what came, each one's
+        /// `handle` what the shell granted (for `uri`, for a picked file).
+        items: list<item>,
+        /// `PICK`: what this app would do with what is picked. Otherwise: what its receiver
+        /// may do with `uri` (none: nothing).
+        grant: option<access>,
+    }
+
+    /// One-way: nothing comes back, and the shell decides what, if anything, happens.
+    start: func(intent: intent);
+
+    /// Starts an intent and waits for what the app that answers it gives back (Android's
+    /// startActivityForResult): a picked file, the file an attachment was saved as. The
+    /// answering app is shown over this one, and the call returns when it finishes: its
+    /// result intent (its `items`, each with a handle the shell granted for it, when the app
+    /// that answered may give one), or none when it was cancelled or nothing answered. `PICK`
+    /// and `SEND` to the `device` only within a user's gesture.
+    start-for-result: func(intent: intent) -> option<intent>;
+
+    /// Whether anything answers the intent, as the shell would resolve it now: some installed
+    /// app's intent filter matches it (Android's resolveActivity, iOS's canOpenURL). Only yes
+    /// or no, never which app, so an app cannot learn what else the user has installed. For
+    /// showing an action only when it can go somewhere ("Save to…", "Add to calendar"); it is
+    /// a hint, not a promise: what answers may change before the intent is started, which
+    /// then goes the usual way. A server render answers it too, from the same registry.
+    resolves: func(intent: intent) -> bool;
+
+    /// Ends this app's part in the intent it was started for, with what it gives back
+    /// (Android's setResult and finish): none cancels. Its own content it gives as `items`, each
+    /// a `uri` of its provider, and names in `grant` the access it asks the shell to grant on
+    /// them. An app not started for a result is taken back to where it was started from.
+    finish: func(outcome: option<intent>);
+}
