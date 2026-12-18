@@ -12,8 +12,6 @@ Why gpui-ce rather than Zed's GPUI:
 A spike on upstream GPUI (glass, transforms, a retained tree) measured
 ~0.4 ms CPU frames for 2,000 nodes on Linux.
 
-![The Rust shell's window, light and dark: its own frame, GNOME's caption buttons, and a toolbar of MeshX glass over coloured rows](images/rust-shell.png)
-
 ## Layout
 
 | Path | What |
@@ -279,10 +277,7 @@ in groups, in the detail bar, and its order card's details.
 With no app open it's the same chrome, saying "Choose an app to open."
 Tested with meshx-shell's Cloud console (`apps/cloud-yel/yel-out/cloud.wasm`),
 which mounts in about 60 ms, and Axiom (`apps/axiom-yel/yel-out/axiom.wasm`),
-checked side by side with the C++ shell. (The screenshots below predate the
-chrome: they show the earlier glass toolbar.)
-
-![The Cloud console, a yel app, in the Rust shell: its nav in the sidebar, its breadcrumb and Create button in the glass toolbar, and its Create sheet open in glass over the applications table](images/rust-cloud-app.png)
+checked side by side with the C++ shell.
 
 It's split as the C++ shell splits it (`runtime/app_dom.h`, `app/yel_renderer.cc`):
 - `crates/meshx-runtime`: the app runs as a wash service on a wash host of its
@@ -801,8 +796,6 @@ about that path.
   turn brings the spaces and pages.
 - `cargo run -p meshx-services --example run_app -- <app.wasm> [uri]` runs an
   app headless with the store and prints its tree once it's quiet.
-
-![Pages, a yel app on the canonical meshx:query, in the Rust shell: its spaces in the sidebar and its first page open, read from the local store](images/rust-pages-store.png)
 
 `MX_WINDOW_SIZE=1120x1400` opens the window at that size, as the C++
 shell's does (for capturing a whole page).
