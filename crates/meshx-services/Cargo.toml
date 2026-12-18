@@ -1,0 +1,39 @@
+[package]
+name = "meshx-services"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The store MeshX's apps read and write, the meshx CLI's query store, in the shell's process"
+
+# Used under their library names (`runtime`), which cargo-machete doesn't match.
+[package.metadata.cargo-machete]
+ignored = ["meshx-runtime"]
+
+[lib]
+name = "services"
+
+[dependencies]
+anyhow.workspace = true
+async-channel.workspace = true
+log.workspace = true
+meshx-query-store.workspace = true
+meshx-runtime.workspace = true
+# The blobstore This device's workloads keep their files in (src/workspace.rs).
+wash-runtime = { workspace = true, features = ["wasi-blobstore"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+# "This device" (src/workspace.rs): the server's workloads on a wash host of
+# the shell's, read from their workload files, behind a keyed router.
+async-trait = "0.1"
+http.workspace = true
+hyper = "1"
+serde.workspace = true
+serde_yaml = "0.9"
+wasmtime-wasi-http = "=48.0.11"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }
+
+[lints]
+workspace = true

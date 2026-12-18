@@ -6,7 +6,7 @@
 # its `last-updated` date. Review it at least once a year (`last-reviewed`).
 header:
   schema-version: 2.2.0
-  last-updated: "2026-12-12"
+  last-updated: "2026-12-18"
   last-reviewed: "2026-12-12"
   url: https://raw.githubusercontent.com/meshx-org/meshx/main/security-insights.yml
 
@@ -20,7 +20,7 @@ project:
   repositories:
     - name: meshx
       url: https://github.com/meshx-org/meshx
-      comment: The MeshX CLI and the client libraries it uses.
+      comment: The MeshX CLI, the client libraries it uses, and the MeshX shell (the desktop app).
   vulnerability-reporting:
     reports-accepted: true
     bug-bounty-available: false

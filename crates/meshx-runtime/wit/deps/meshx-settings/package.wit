@@ -1,0 +1,64 @@
+/// Browser-side copy of `meshx:settings@0.1.0` — the per-app preferences capability.
+///
+/// What Android splits across `SharedPreferences` (per user), managed
+/// configurations (per organisation, admin-set, read-only for the app) and the
+/// `Settings.System`/`Secure`/`Global` tiers (one store, write permission per
+/// tier) is one interface here. A component asks three questions and never
+/// sees a role: what is the value, may I change it, which keys may I show.
+/// The host answers from the app's settings descriptor and the caller's
+/// workspace membership, and enforces `set` against the same answer — so a
+/// component that lies in its UI gains nothing.
+///
+/// No handle and no app id: the host knows which app the calling instance
+/// belongs to, and a component cannot name another app's keys.
+///
+/// Same componentize-js conventions as `meshx:query`: `func` not `async func`
+/// (JSPI suspends the instance while the host answers), `s32` not `s64`.
+package meshx:settings@0.1.0;
+
+interface store {
+  /// Scope (per user, per workspace, per device), precedence between them and
+  /// who may write what are the host's business, decided from the app's
+  /// settings descriptor and the caller's membership. None of it is in this
+  /// interface on purpose: an app cannot act on it, only on `writable`.
+
+  variant value {
+    boolean(bool),
+    integer(s32),
+    float(f64),
+    text(string),
+    /// A JSON document, for anything structured.
+    json(string),
+  }
+
+  /// One key as THIS caller may see it. A key the caller may not see is
+  /// absent from `query`, so nothing can be inferred from the shape.
+  record entry {
+    key: string,
+    /// The effective value after the host's precedence; `none` when unset.
+    value: option<value>,
+    /// Whether this caller's `set` would succeed. False for a key the
+    /// workspace owns or has locked — the control should read as disabled.
+    writable: bool,
+  }
+
+  variant settings-error {
+    /// The caller may not read or write this key.
+    denied(string),
+    /// The value does not fit the key's declared type.
+    invalid(string),
+    /// No preferences provider is bound, or it failed.
+    unavailable(string),
+  }
+
+  /// The effective value of one key; `none` when nothing is set.
+  get: func(key: string) -> result<option<value>, settings-error>;
+
+  /// Set a key in its own scope. Refused when `entry.writable` is false.
+  set: func(key: string, value: value) -> result<_, settings-error>;
+
+  /// Every key the caller may see whose name starts with `prefix`, with the
+  /// visibility and writability already decided — what a settings screen
+  /// renders from. An empty prefix lists them all.
+  query: func(prefix: string) -> result<list<entry>, settings-error>;
+}

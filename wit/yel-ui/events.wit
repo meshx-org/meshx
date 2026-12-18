@@ -1,0 +1,31 @@
+package yel:ui@0.2.0;
+
+/// What the host tells an app, for every app the same (its `dispatch`).
+interface events {
+    use content.{operation, receive-event};
+    use transfers.{status};
+
+    record click-event { ctrl: bool, shift: bool, alt: bool, meta: bool }
+    record selection { x: string, y0: s32, y1: s32 }
+    record key-event { key: string, code: string, ctrl: bool, shift: bool, alt: bool, meta: bool, repeat: bool }
+    record input-change { value: string }
+    record grid-cell { row: u32, column: u32 }
+    record grid-range { top: u32, left: u32, bottom: u32, right: u32 }
+
+    variant event-payload {
+        none,
+        click(click-event),
+        select(selection),
+        value(string),
+        key(key-event),
+        input(input-change),
+        cell(grid-cell),
+        range(grid-range),
+        /// Dropped here or pasted here, or coming over.
+        receive(receive-event),
+        /// What became of what was dragged from here (none: nothing took it).
+        offered(option<operation>),
+        /// A transfer of this app's: it went on, or ended.
+        transfer(status),
+    }
+}

@@ -1,0 +1,107 @@
+package meshx:realtime@0.1.0;
+
+/// `types` is verbatim from crates/realtime/wit/world.wit — the component that
+/// implements the CRDT. `session` is the capability door a Yel component
+/// imports: a shared document opened by name, addressed by path, with the peers
+/// in the room. It is a RESOURCE, so dropping it leaves the room and drops the
+/// change subscription with no explicit teardown call.
+interface types {
+    /// Who is editing. The host assigns it, unique for the life of a session.
+    type peer-id = u64;
+
+    /// One hop into a document: a key in a map, or a position in an array.
+    variant step {
+        key(string),
+        index(u32),
+    }
+
+    /// Where something lives. An empty path is the document's root.
+    type path = list<step>;
+
+    /// A leaf.
+    variant scalar {
+        null,
+        boolean(bool),
+        number(f64),
+        integer(s64),
+        text(string),
+        bytes(list<u8>),
+    }
+
+    /// What is at a path, without reading the whole subtree.
+    variant node {
+        scalar(scalar),
+        fields(list<string>),
+        entries(u32),
+        text(string),
+    }
+
+    variant error {
+        malformed-update,
+        unsupported-version(u32),
+        no-such-path,
+        wrong-kind,
+        malformed-json,
+    }
+}
+
+/// A shared document as a Yel component sees it. Every call travels as plain
+/// data; the host owns the CRDT, the peer identity and the transport.
+interface session {
+    use types.{peer-id, path, scalar, node, error};
+
+    /// Someone in the room. The shape of the component's `presence.peer`,
+    /// restated here so a component does not import the `room` resource — that
+    /// is the host's, and the host is what answers `peers`.
+    record peer {
+        id: peer-id,
+        name: string,
+        colour: string,
+        at: option<string>,
+        quiet-for: u64,
+    }
+
+    /// One open document. Dropping it leaves the room and ends every
+    /// subscription it held; there is no separate close or unsubscribe.
+    resource session {
+        /// Join the document called `name`, creating it if nobody holds it yet.
+        /// The host chooses the peer identity and connects the transport.
+        open: static func(name: string) -> result<session, error>;
+
+        /// Who this component is in the room.
+        me: func() -> peer-id;
+
+        // --- reading -------------------------------------------------------
+        get: func(at: path) -> option<node>;
+        to-json: func(at: path) -> result<string, error>;
+
+        // --- editing -------------------------------------------------------
+        // Each edit is flushed to the other peers by the host; there is no
+        // transaction to open or update to take.
+        set: func(at: path, value: scalar) -> result<_, error>;
+        set-map: func(at: path) -> result<_, error>;
+        set-array: func(at: path) -> result<_, error>;
+        set-text: func(at: path, initial: string) -> result<_, error>;
+        set-json: func(at: path, json: string) -> result<_, error>;
+        remove: func(at: path) -> result<_, error>;
+        insert: func(at: path, index: u32, value: scalar) -> result<_, error>;
+        insert-map: func(at: path, index: u32) -> result<_, error>;
+        text-insert: func(at: path, index: u32, chunk: string) -> result<_, error>;
+        text-remove: func(at: path, index: u32, length: u32) -> result<_, error>;
+
+        // --- presence ------------------------------------------------------
+        /// Everyone in the room, this component included.
+        peers: func() -> list<peer>;
+        /// Where this component says it is, for the others to show.
+        announce: func(at: option<string>);
+
+        // --- change --------------------------------------------------------
+        /// Wake `handler-id` (a handler this component registered, as for a
+        /// click) whenever the document or the room changes. The dispatch
+        /// carries `document` or `peers`; the component re-reads what it shows.
+        /// The subscription ends when the session is dropped. Subscribing binds
+        /// to the shared document, so it can fail: `no-such-path` when the
+        /// session is already gone.
+        subscribe: func(handler-id: u32) -> result<_, error>;
+    }
+}

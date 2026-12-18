@@ -1,0 +1,54 @@
+/// How the shell runs a yel app as a wash service (`src/service.rs`): the app,
+/// a reactor, composed with the run adapter (`adapter/`), whose
+/// `wasi:cli/run@0.3.0` makes the calls the shell asks for over `session`.
+package meshx:shell@0.1.0;
+
+/// A yel app's `app-component`, by shape: each app exports it under its own
+/// package (`yel:axiom/app-component`), and the shell wires that export to the
+/// adapter's import by type. Only what the shell calls.
+interface app-component {
+  use yel:ui/intents@0.2.0.{intent};
+  use yel:ui/events@0.2.0.{event-payload};
+
+  resource app {
+    constructor();
+    mount: async func(root: u32, intent: intent);
+    unmount: func();
+    dispatch: async func(handler-id: u32, payload: event-payload);
+    get-title: func() -> string;
+    set-intent: async func(value: intent);
+  }
+}
+
+/// The shell's side: the calls it wants made, one at a time, as the runtime
+/// makes them on an app in a store of its own (`src/app.rs`, `Session`).
+interface session {
+  use yel:ui/intents@0.2.0.{intent};
+  use yel:ui/events@0.2.0.{event-payload};
+
+  record mounting {
+    root: u32,
+    intent: intent,
+  }
+
+  record dispatching {
+    handler-id: u32,
+    payload: event-payload,
+  }
+
+  variant command {
+    mount(mounting),
+    dispatch(dispatching),
+    set-intent(intent),
+    title,
+    unmount,
+  }
+
+  /// After a restart (the app trapped): where it was, mounted there before
+  /// anything else.
+  resume: func() -> option<mounting>;
+  /// The next call the shell wants made.
+  next: async func() -> command;
+  /// The call ended. A title is the call's answer; the rest answer "".
+  done: func(outcome: result<string, string>);
+}

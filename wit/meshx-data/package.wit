@@ -1,0 +1,95 @@
+package meshx:data@0.2.0;
+
+/// Data handles: named tables of rows a component writes and the shell renders from.
+///
+/// Write-only. The host holds the rows, so every tab bound to a service sees the same
+/// data, and a yel list can bind to a handle without asking the component for a value.
+/// A component keeps whatever it needs to read in its own memory.
+interface handle {
+    /// One row: field name to value. Numbers and booleans are written as text
+    /// (`"42"`, `"true"`); a field that holds structure carries JSON.
+    type row = list<tuple<string, string>>;
+
+    resource data-handle {
+        /// The handle the host knows as `name`, emptied.
+        constructor(name: string);
+
+        /// Every row at once, in order.
+        replace: func(rows: list<row>);
+        insert: func(index: u32, row: row);
+        set: func(index: u32, row: row);
+        remove: func(index: u32);
+    }
+}
+
+/// Handles granted to this component: rights to data it does not own, each a token the
+/// shell issued (an intent's `data`, a picker's result, a kept one). The data is the
+/// owner's to serve (`provider`); the shell checks every call against the grant, so a
+/// token another component holds, or one that names something else, is `not-granted`.
+interface handles {
+    /// What a handle names: one thing, or rows.
+    enum shape { item, collection }
+
+    /// What the grant allows, each what those before it do: drawn by host widgets only; sent
+    /// to an endpoint of this app's, unread (`yel:ui/transfers`); read; read and written.
+    enum access { bind, send, read, write }
+
+    /// The fields every item has; `extra` is the owner's own, as JSON (`{}` for none).
+    record about {
+        name: string,
+        media-type: string,
+        size: u64,
+        /// when its content last changed, a UTCDate (`2026-09-09T10:00:00Z`)
+        modified: string,
+        /// what a write names as the content it read, so a change made elsewhere is a conflict
+        version: string,
+        extra: string,
+    }
+
+    /// A handle as it was granted.
+    record opened {
+        token: string,
+        uri: string,
+        shape: shape,
+        access: access,
+    }
+
+    variant problem {
+        /// no such token, it is another component's, or the grant does not allow this
+        not-granted,
+        /// what the handle named is gone
+        not-found,
+        /// `expected` was not the content's version: someone else changed it
+        conflict(string),
+        too-large,
+        failed(string),
+    }
+
+    /// The handle a token names, as this component was granted it.
+    open: func(token: string) -> result<opened, problem>;
+    /// An item's fields (any access).
+    describe: func(token: string) -> result<about, problem>;
+    /// An item's content, `length` bytes from `offset` (read); fewer at its end.
+    read: func(token: string, offset: u64, length: u32) -> result<list<u8>, problem>;
+    /// Replaces an item's content (write); `expected` is the version read. The new version.
+    write: func(token: string, bytes: list<u8>, expected: option<string>) -> result<string, problem>;
+    /// Keeps the grant past the intent it came with: it outlives the tab, until revoked.
+    keep: func(token: string) -> result<_, problem>;
+    /// The handles this component keeps, newest first.
+    kept: func() -> list<string>;
+}
+
+/// What the owner of a URI authority exports to serve its data (Drive serves
+/// `content://drive-next/…`). The shell calls it for a component holding a grant, after
+/// checking the grant; the provider acts as the user, so a grant never exceeds what the
+/// user may do. A provider declares these types itself, in its own `provider` interface:
+/// the shell finds an export interface named `provider` and calls these functions on it.
+interface provider {
+    use handles.{about, problem};
+
+    /// The type of what `uri` names (resolution asks it of an intent with no type).
+    get-type: func(uri: string) -> result<string, problem>;
+    describe: func(uri: string) -> result<about, problem>;
+    read: func(uri: string, offset: u64, length: u32) -> result<list<u8>, problem>;
+    write: func(uri: string, bytes: list<u8>, expected: option<string>) -> result<string, problem>;
+}

@@ -41,6 +41,7 @@
 | Project                             | Description                                                                    |
 | ----------------------------------- | ------------------------------------------------------------------------------ |
 | [MeshX CLI](crates/meshx/README.md) | Create, build and run Wasm components locally, then deploy them to MeshX Cloud |
+| [MeshX shell](docs/shell.md)        | The desktop app: opens a workspace and runs its apps, on gpui-ce               |
 
 ## Contributing
 

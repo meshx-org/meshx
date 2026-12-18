@@ -1,0 +1,137 @@
+package yel:ui@0.2.0;
+
+/// What moves: between apps, to and from the computer, by any door. Plain data:
+/// the bytes behind a handle or a URL never cross unless they're read.
+interface content {
+    /// What the holder of a handle may do with what it names. Each allows those before.
+    enum access {
+        /// Host widgets may draw it.
+        bind,
+        /// It may be sent to an endpoint this app is granted (`transfers`), unread.
+        send,
+        read,
+        write,
+    }
+
+    /// How far a representation may go.
+    enum visibility { app, shell, everywhere }
+
+    /// What a representation holds. One that was received is `text` or `handle`.
+    variant value {
+        text(string),
+        /// A token of `meshx:data/handles`.
+        handle(string),
+        /// Offering: on an endpoint this app is granted; fetched when it's taken.
+        url(string),
+        /// Offering: `content://` this app serves (`meshx:data/provider`).
+        uri(string),
+    }
+
+    record representation {
+        media-type: string,
+        value: value,
+        visible-to: visibility,
+    }
+
+    record item {
+        /// What it's called ("Budget.xlsx"): a file's name, where it's saved.
+        name: option<string>,
+        /// Where it was under the folder it came with ("Photos/2026/a.jpg").
+        path: option<string>,
+        size: option<u64>,
+        /// An image's own width and height.
+        pixels: option<tuple<u32, u32>>,
+        /// The best first.
+        representations: list<representation>,
+    }
+
+    enum operation { copy, move, link }
+    flags operations { copy, move, link }
+
+    /// What an element gives when it's dragged (its `offers`).
+    record offer {
+        items: list<item>,
+        operations: operations,
+        /// What whoever takes a handle of it may do with it.
+        access: access,
+        /// Under the pointer as it's dragged; none: the element itself.
+        label: option<string>,
+    }
+
+    /// What an element takes when it's dropped on it or pasted into it (its `accepts`).
+    record accepts {
+        /// Media types, `image/*` and an app's own among them; `inode/directory`: folders.
+        types: list<string>,
+        operations: operations,
+        /// What this app would do with files of the computer's.
+        access: access,
+        multiple: bool,
+        /// Also hear it come over and leave.
+        follow: bool,
+    }
+
+    enum door { drop, paste }
+    enum phase { enter, leave, receive }
+
+    record receive-event {
+        phase: phase,
+        door: door,
+        /// `enter`: the types there. A browser says only that there are files.
+        types: list<string>,
+        /// `receive`: those of the types it accepts, and no others.
+        items: list<item>,
+        operation: operation,
+        /// Where among the element's children.
+        index: option<u32>,
+    }
+}
+
+/// Copying. (Pasting is an element's `receive`.)
+interface clipboard {
+    use content.{item};
+    /// Only within a user's gesture: whether it was.
+    write: func(items: list<item>) -> bool;
+}
+
+/// Sending content to a server, by the shell: it reads it, adds the user's
+/// credentials, and goes on when the app has moved to another page.
+interface transfers {
+    enum method { post, put }
+
+    record request {
+        /// On an endpoint this app is granted; `{name}` in it is the content's name.
+        url: string,
+        method: method,
+    }
+
+    record answer { status: u16, body: string }
+
+    variant state {
+        sending,
+        done(answer),
+        failed(string),
+        cancelled,
+    }
+
+    record status {
+        id: u64,
+        name: string,
+        sent: u64,
+        total: option<u64>,
+        state: state,
+    }
+
+    enum refusal {
+        /// No such handle, or it doesn't allow `send`.
+        not-granted,
+        /// The URL isn't on an endpoint granted to this app.
+        not-allowed,
+        too-many,
+    }
+
+    /// Begins; its news is the `transfer` event.
+    send: func(handle: string, to: request) -> result<u64, refusal>;
+    cancel: func(id: u64);
+    /// This app's that are still going, and those done since it last heard.
+    running: func() -> list<status>;
+}

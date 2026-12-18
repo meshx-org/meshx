@@ -1,0 +1,19 @@
+// The shell's test guest. crates/meshx-runtime's build.rs builds it from here
+// into the build's OUT_DIR, with absolute -Dwit and -Dyel; by hand, from this
+// folder (it writes .yel-cache and yel-out here):
+//
+//   yelc build -Dwasi-sdk=<dir>
+
+from "std:build" include build;
+
+main: async func() {
+    wait build.run({ b ->
+        let wit = b.option("wit", "The repository's wit/", "../../../../wit");
+        let yel = b.option("yel", "A yel2 checkout, for its examples (yel:widgets)", "../../../../../meshx-shell/external/yel2");
+        let guest = b.component("guest", "src");
+        guest.wit("{wit}/yel-ui");
+        guest.wit("{wit}/meshx-data");
+        guest.include("{yel}/examples");
+        b.install(guest);
+    });
+}

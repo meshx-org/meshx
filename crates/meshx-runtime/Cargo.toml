@@ -1,0 +1,52 @@
+[package]
+name = "meshx-runtime"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Runs MeshX's yel apps on wash-runtime, wasmCloud's host, as the server runs its workloads"
+
+[lib]
+name = "runtime"
+
+[dependencies]
+anyhow.workspace = true
+async-channel.workspace = true
+# `$bytes` cells on fiber-server's wire (src/fiber.rs).
+base64 = "0.22"
+# A wash host plugin's trait (src/service.rs).
+async-trait = "0.1"
+# A describe's per-table requests, a few at a time (src/fiber.rs).
+futures.workspace = true
+# The outgoing handler's request and body types (src/egress.rs), wash's own.
+http.workspace = true
+hyper = "1"
+log.workspace = true
+meshx-query-store.workspace = true
+# An app's state, locked by the wash plugin that keeps it (src/service.rs).
+parking_lot = { workspace = true, features = ["arc_lock", "send_guard"] }
+# fiber-server's HTTP, as the browser's store relay speaks it (src/fiber.rs).
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
+tokio.workspace = true
+wash-runtime.workspace = true
+# `wasi:clocks/timezone` (src/host.rs): the machine's zone, its offset at an
+# instant, and its IANA name.
+chrono.workspace = true
+# A file's media type by its extension, and the extension a media type has.
+mime_guess = "2.0.5"
+iana-time-zone = "0.1"
+wasmtime.workspace = true
+wasmtime-wasi-http = "=48.0.11"
+# Composing an app with the run adapter, as the shell opens it (src/service.rs).
+wac-graph = "0.12"
+
+[dev-dependencies]
+bytes = "1"
+http-body-util = "0.1"
+env_logger.workspace = true
+wat = "1.264"
+
+[lints]
+workspace = true

@@ -1,0 +1,23 @@
+package meshx:shell-host@0.1.0;
+
+/// What a yel app may import from the shell. The app's own export
+/// (`<pkg>/app-component`, resource `app`) differs per app, so it is called
+/// dynamically, not bound here. `wit/yel-ui` and `wit/meshx-data` are
+/// the contract the C++ shell keeps too.
+///
+/// An app's `meshx:query/store@0.2.0` (the canonical WIT) isn't here: it's
+/// linked with the store's own bindings (`src/store.rs`). Nor is `wasi:http`:
+/// wasmtime-wasi-http links it (`src/net.rs`).
+world yel-app {
+  import yel:ui/dom@0.2.0;
+  import yel:ui/events@0.2.0;
+  import yel:ui/content@0.2.0;
+  import yel:ui/intents@0.2.0;
+  import yel:ui/clipboard@0.2.0;
+  import yel:ui/transfers@0.2.0;
+  import meshx:data/handle@0.2.0;
+  import meshx:data/handles@0.2.0;
+  // (copies of meshx-shell's, `packages/yel-solid/wit/deps`: wit/deps)
+  import meshx:settings/store@0.1.0;
+  import meshx:realtime/session@0.1.0;
+}
