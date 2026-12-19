@@ -1549,6 +1549,7 @@ mod tests {
                         host_interfaces: vec![],
                         volumes: vec![],
                         owner: None,
+                        plugin_secrets: vec![],
                     },
                 },
                 grant,
