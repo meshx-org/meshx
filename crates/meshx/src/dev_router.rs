@@ -8,7 +8,7 @@ use wash_runtime::engine::workload::ResolvedWorkload;
 use wash_runtime::host::allowed_hosts::AllowedHost;
 use wash_runtime::host::egress_credential::{EgressCaller, EgressSecret, SecretUse};
 use wash_runtime::host::egress_sigv4::SigV4Secret;
-use wash_runtime::host::http::{DynamicRouter, IngressRoute, RouteError, Router};
+use wash_runtime::host::http::{BrokeredCall, DynamicRouter, IngressRoute, RouteError, Router};
 use wasmtime_wasi_http::{RequestOptions, WasiBody};
 
 /// Routes like [`DynamicRouter`] and answers [`Router::egress_secrets`] from
@@ -82,9 +82,10 @@ impl Router for DevRouter {
     fn allow_brokered_request(
         &self,
         caller: EgressCaller<'_>,
+        call: BrokeredCall<'_>,
         request: &hyper::Request<WasiBody>,
     ) -> anyhow::Result<()> {
-        self.inner.allow_brokered_request(caller, request)
+        self.inner.allow_brokered_request(caller, call, request)
     }
 
     /// Every component of a dev workload may send its workload's secrets: they

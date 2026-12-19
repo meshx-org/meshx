@@ -140,11 +140,11 @@ tempfile = {version = "3.24", default-features = false}
 tokio = {version = "1.49", default-features = false, features = ["full"]}
 toml = {version = "0.8", default-features = false}
 tracing = {version = "0.1", default-features = false, features = ["attributes"]}
-# Must match the versions wash-runtime 2.13 builds against, so the global
+# Must match the versions wash-runtime 2.14 builds against, so the global
 # propagator it installs is the one meshx reads.
 opentelemetry = {version = "0.32", default-features = false, features = ["trace"]}
 tracing-opentelemetry = {version = "0.33", default-features = false}
-# Same prost as wash-runtime 2.13, whose generated types the envelope embeds.
+# Same prost as wash-runtime 2.14, whose generated types the envelope embeds.
 prost = {version = "0.14", default-features = false, features = ["derive", "std"]}
 tokio-util = {version = "0.7", default-features = false, features = ["codec"]}
 libc = {version = "0.2", default-features = false}
@@ -152,7 +152,7 @@ url = {version = "2.5", default-features = false}
 uuid = {version = "1.19", default-features = false}
 # Default features off: they compile every built-in plugin (Postgres, NATS,
 # Redis, WebGPU, ...). meshx lists the ones it uses in its own dependencies.
-wash-runtime = {git = "https://github.com/wasmCloud/wasmCloud.git", tag = "v2.13.1", default-features = false}
+wash-runtime = {git = "https://github.com/wasmCloud/wasmCloud.git", tag = "v2.14.0", default-features = false}
 wasm-pkg-client = {version = "0.16.1", default-features = false}
 wasm-pkg-core = {version = "0.16.1", default-features = false}
 wasmtime-wasi-http = {version = "48", default-features = false}
@@ -174,6 +174,11 @@ windows-sys = {version = "0.61", default-features = false}
 wit-component = {version = "0.263", default-features = false}
 wasm-metadata = {version = "0.263", default-features = false}
 wat = {version = "1.263", default-features = false}
+
+# fiber-authz-cedar takes wash-runtime from crates.io. Its plugin goes into
+# meshx's host, so both must build against this one git copy.
+[patch.crates-io]
+wash-runtime = {git = "https://github.com/wasmCloud/wasmCloud.git", tag = "v2.14.0"}
 
 [workspace.metadata.cargo-machete]
 ignored = [

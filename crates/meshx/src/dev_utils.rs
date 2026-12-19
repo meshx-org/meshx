@@ -170,6 +170,7 @@ pub(crate) async fn workload_start(
                     ..Default::default()
                 },
                 max_restarts: service.max_restarts,
+                ports: vec![],
             })
         }
         None => None,
@@ -189,6 +190,7 @@ pub(crate) async fn workload_start(
             host_interfaces,
             volumes: vec![],
             owner: None,
+            plugin_secrets: vec![],
         },
     };
 

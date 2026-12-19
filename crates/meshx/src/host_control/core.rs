@@ -258,6 +258,7 @@ impl<'h, H: IdentityHost> ControlCore<'h, H> {
             volumes,
             identity,
             owner,
+            plugin_secrets,
         }) = request.workload
         else {
             return Err("workload is required".into());
@@ -329,6 +330,11 @@ impl<'h, H: IdentityHost> ControlCore<'h, H> {
 
         let service = match service {
             Some(service) => {
+                // This host doesn't publish ports yet. Refuse them rather
+                // than start a service without the ports it declared.
+                if !service.ports.is_empty() {
+                    return Err("this host does not support service ports".into());
+                }
                 let loaded = self
                     .pull(
                         &service.image,
@@ -344,6 +350,7 @@ impl<'h, H: IdentityHost> ControlCore<'h, H> {
                     digest: loaded.digest,
                     local_resources,
                     max_restarts: service.max_restarts,
+                    ports: Vec::new(),
                 })
             }
             None => None,
@@ -360,6 +367,7 @@ impl<'h, H: IdentityHost> ControlCore<'h, H> {
                 host_interfaces,
                 volumes: volumes.into_iter().map(Into::into).collect(),
                 owner,
+                plugin_secrets: plugin_secrets.into_iter().map(Into::into).collect(),
             },
         };
         Ok((request, grant))
